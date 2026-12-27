@@ -44,6 +44,7 @@ export interface Model {
   capabilities?: { optionDescriptors?: ModelOption[] } | null
 }
 export interface Provider {
+  driver?: string
   instanceId: string
   displayName?: string
   enabled: boolean
@@ -190,6 +191,7 @@ export interface Item {
   result?: string | null
   requestId?: string
   requestKind?: string
+  fullAccessOverride?: 'ask_rule' | 'provider_check'
   questions?: Question[]
   options?: ApprovalOption[]
   pushHooks?: { branch: string; files: string[]; commands: { name: string; command: string }[] }
@@ -265,5 +267,10 @@ export type DetailEvent =
         | { type: 'message.updated'; payload: Message }
     }
   | { kind: 'synchronized' }
-export type Page = { items: Row[]; nextCursor: string | null; hasMoreHistory: boolean; subagents?: Task[] }
+export type Page = {
+  items: Row[]
+  nextCursor: string | null
+  hasMoreHistory: boolean
+  subagents?: Task[]
+}
 export type Diff = { diff: string; repositories?: { name: string; diff: string }[] }

@@ -1,0 +1,66 @@
+name: Desktop
+on:
+  push:
+    branches: [expo-exact]
+  pull_request:
+    branches: [expo-exact]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
+      - name: Linux native libraries and private display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config rsync \
+            libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 xvfb xdotool xauth xclip fonts-dejavu-core
+          if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
+            # Let only the fixture app start WebKit's own sandbox on this runner.
+            sudo apparmor_parser -r - <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile t3rex-test /tmp/t3rex-test-*/T3RexExperimental/app flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          fi
+      - name: Check dependencies and shared behavior
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm test
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Run a temporary T3 server with a local ACP peer
+        run: |
+          cli=$(scripts/test-server.sh)
+          echo "T3REX_CLI=$cli" >> "$GITHUB_ENV"
+          T3REX_CLI="$cli" pnpm run test:integration
+      - name: Build the Exact SDK and desktop
+        run: |
+          scripts/setup-exact.sh
+          pnpm build
+      - name: Exercise the native host and real workspace
+        run: pnpm run test:desktop

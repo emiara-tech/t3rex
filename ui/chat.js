@@ -1,6 +1,14 @@
 import { markdown } from './markdown.js'
-const $ = (id) => document.getElementById(id)
-const post = (data) => window.webkit.messageHandlers.agent.postMessage(data)
+import template from './chat.html'
+import style from './chat.css'
+import highlight from 'highlight.js/styles/github-dark.css'
+import {
+  buildPendingUserInputAnswers,
+  togglePendingUserInputOptionSelection,
+  setPendingUserInputCustomAnswer,
+  isPendingUserInputOptionSelected,
+} from '../vendor/t3/pendingUserInput.ts'
+
 const node = (tag, text = '', className = '') => {
   const el = document.createElement(tag)
   el.className = className
@@ -12,418 +20,751 @@ function button(label, action) {
   b.onclick = action
   return b
 }
-const edit = $('prompt'),
-  scroll = $('scroll')
-const modes = {
-  'approval-required': 'Ask first',
-  'auto-accept-edits': 'Accept edits',
-  auto: 'Auto',
-  'full-access': 'Full access',
-}
-let state,
-  selection,
-  runtime,
-  interaction,
-  pending,
-  online = false,
-  modelKey = '',
-  listKey = '',
-  loadingOlder = false
-let number = 0
-const currentProvider = () => state?.providers.find((x) => x.id === selection?.instanceId)
-const currentModel = () => currentProvider()?.models.find((x) => x.slug === selection?.model)
-const openThread = (thread) => {
-  $('history').hidden = true
-  post({ kind: 'openThread', thread })
-}
-function notice(text, retry = false) {
-  const el = $('notice')
-  el.replaceChildren(node('div', text))
-  el.append(
-    button(retry ? 'Reconnect' : 'Dismiss', () => {
-      el.hidden = true
-      if (retry) post({ kind: 'retry' })
-    }),
-  )
-  el.hidden = false
-}
-function update() {
-  const ready = !!(online && state?.ready && state?.project && !pending)
-  const canSend =
-    ready && !!edit.value.trim() && !!(state.thread || (currentProvider()?.ready && currentModel()))
-  $('send').disabled = !canSend
-  $('send').textContent = state?.working ? '↗' : '↑'
-  $('send').title = state?.working ? 'Queue after the current turn' : 'Send message'
-  for (const id of ['stop', 'delegate', 'steer']) {
-    $(id).hidden = !state?.working
-    $(id).disabled = id === 'stop' ? !ready : !canSend
+export function createAgent(host, initial, post, dialogs) {
+  const root = host.attachShadow({ mode: 'open' })
+  const sheet = node('style', highlight + '\n' + style)
+  const body = node('div', '', 'conversation')
+  body.innerHTML = template
+  root.append(sheet, body)
+  const $ = (id) => root.getElementById(id)
+  const edit = $('prompt'),
+    scroll = $('scroll')
+  const modes = {
+    'approval-required': 'Ask first',
+    'auto-accept-edits': 'Accept edits',
+    auto: 'Auto',
+    'full-access': 'Full access',
   }
-  $('keys').hidden = !!state?.working
-  for (const id of ['model', 'mode', 'effort', 'runtime', 'fork'])
-    $(id).disabled = !ready || !!state?.working
-  $('register').disabled = !online || !!pending
-  $('status').textContent = !online
-    ? 'Disconnected'
-    : pending
-      ? 'Sending…'
-      : (state?.status || '') + (state?.working ? '  ·  Return queues a message' : '')
-}
-function dispatch(kind, extra = {}) {
-  if (pending || !online) return
-  const nonce = String(++number)
-  const text = edit.value
-  pending = { nonce, kind, text }
-  $('notice').hidden = true
-  if (kind === 'older') loadingOlder = true
-  post({ kind, nonce, thread: state.thread, selection, runtime, interaction, text, ...extra })
-  update()
-}
-function renderModels() {
-  const key = JSON.stringify([state.providers, selection, runtime, interaction])
-  if (key === modelKey) return
-  modelKey = key
-  const picker = $('model')
-  picker.replaceChildren()
-  for (const p of state.providers) {
-    const group = node('optgroup')
-    group.label = p.name + (p.ready ? '' : ' · Unavailable')
-    group.disabled = !p.ready
-    for (const model of p.models) {
-      const option = new Option(
-        p.name + '  ·  ' + model.name,
-        JSON.stringify({ instanceId: p.id, model: model.slug }),
-      )
-      option.selected = p.id === selection.instanceId && model.slug === selection.model
-      group.append(option)
-    }
-    picker.append(group)
-  }
-  if (!currentModel()) picker.add(new Option(selection.model || 'No provider available', '', true, true))
-  picker.title = picker.selectedOptions[0]?.textContent || 'Provider and model'
-  $('mode').value = interaction
-  const supported = currentProvider()?.modes
-  const access = $('runtime')
-  access.replaceChildren()
-  for (const k of Object.keys(modes)) {
-    if (!supported?.length || supported.includes(k) || runtime === k) access.add(new Option(modes[k], k))
-  }
-  access.value = runtime
-  access.dataset.access = runtime
-  access.title = 'Agent permissions · ' + (modes[runtime] || runtime)
-  const descriptor = currentModel()?.options?.find((o) => o.type === 'select' && o.role === 'reasoning')
-  const effort = $('effort')
-  effort.hidden = !descriptor?.options?.length
-  if (!effort.hidden) {
-    effort.dataset.key = descriptor.id
-    effort.replaceChildren(...descriptor.options.map((o) => new Option(o.label, o.id)))
-    const value =
-      selection.options?.find((o) => o.id === descriptor.id)?.value ??
-      descriptor.currentValue ??
-      descriptor.options.find((o) => o.isDefault)?.id
-    if (value) effort.value = value
-  }
-}
-function changed(kind) {
-  renderModels()
-  update()
-  if (state.thread) dispatch(kind)
-}
-$('model').onchange = () => {
-  if (!$('model').value) return
-  selection = JSON.parse($('model').value)
-  const supported = currentProvider()?.modes
-  if (!state.thread && supported?.length && !supported.includes(runtime)) runtime = supported[0]
-  changed('model')
-}
-$('effort').onchange = () => {
-  const e = $('effort'),
-    id = e.dataset.key
-  selection = {
-    ...selection,
-    options: [...(selection.options || []).filter((x) => x.id !== id), { id, value: e.value }],
-  }
-  changed('model')
-}
-$('mode').onchange = () => {
-  interaction = $('mode').value
-  changed('mode')
-}
-$('runtime').onchange = () => {
-  runtime = $('runtime').value
-  changed('runtime')
-}
-
-function renderHistory() {
-  const query = $('find').value.trim().toLowerCase()
-  const list = state.history.filter((x) => x.id !== state.thread)
-  function row(x) {
-    const b = button('', () => openThread(x.id))
-    b.className = 'thread'
-    b.title = x.title + ' · ' + x.model
-    b.append(
-      node('span', x.title),
-      node('small', ['Working', 'Review', 'Question'].includes(x.status) ? x.status : x.model),
-    )
-    return b
-  }
-  $('suggestions').replaceChildren(
-    ...(list.length ? [node('div', 'Resume in a tab', 'label'), ...list.slice(0, 4).map(row)] : []),
-  )
-  const result = list.filter((x) => (x.title + ' ' + x.model).toLowerCase().includes(query))
-  $('matches').replaceChildren(
-    ...(result.length ? result.map(row) : [node('p', 'No matching threads in this checkout.')]),
-  )
-}
-$('recent').onclick = () => {
-  if (!state) return
-  $('history').hidden = !$('history').hidden
-  if (!$('history').hidden) {
-    $('find').value = ''
-    renderHistory()
-    $('find').focus()
-  }
-}
-$('find').oninput = renderHistory
-$('find').onkeydown = (e) => {
-  if (e.key === 'Enter') $('matches').querySelector('button')?.click()
-}
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    $('history').hidden = true
-    edit.focus()
-  }
-})
-document.addEventListener('mousedown', (e) => {
-  if (!e.target.closest('#history,#recent')) $('history').hidden = true
-})
-
-function renderRow(row, previous) {
-  switch (row.type) {
-    case 'user_message':
-      return markdown([row.text, ...(row.attachments || [])].filter(Boolean).join('\n'), true, previous)
-    case 'assistant_message':
-    case 'proposed_plan':
-      return markdown(row.text || row.markdown || '', false, previous)
-    case 'todo_list': {
-      const plan = node('article')
-      for (const s of row.steps || [])
-        plan.append(node('div', (s.status === 'completed' ? '✓  ' : '○  ') + s.text))
-      return plan
-    }
-    case 'thread_created':
-    case 'fork':
-    case 'subagent': {
-      const child = row.childThreadId || row.targetThreadId
-      if (child) return button('↗ ' + (row.title || 'Open related agent'), () => openThread(child))
-      break
-    }
-    case 'notification':
-    case 'system_notice':
-    case 'error':
-      return node('p', row.message || row.error || row.title, 'warn')
-    case 'command_execution':
-    case 'dynamic_tool':
-    case 'file_change':
-    case 'web_search':
-    case 'file_search':
-    case 'reasoning': {
-      const detail = node('details')
-      detail.append(
-        node(
-          'summary',
-          (row.status === 'failed' ? '! ' : '') +
-            (row.title || row.fileName || row.toolName || row.description || row.type.replaceAll('_', ' ')),
-        ),
-      )
-      const text = [
-        row.input,
-        row.diffStr,
-        row.output,
-        row.text,
-        row.error,
-        row.outputOmitted ? 'Full output available in T3 Code.' : '',
-      ]
-        .filter(Boolean)
-        .join('\n')
-      if (text) detail.append(node('pre', text))
-      return detail
-    }
-  }
-  return null
-}
-const cache = new Map()
-function renderMessages() {
-  const stick = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 85
-  const oldHeight = scroll.scrollHeight
-  const rows = $('rows'),
-    ids = new Set()
-  let before = rows.firstChild
-  for (const r of state.rows || []) {
-    ids.add(r.id)
-    const signature = JSON.stringify(r)
-    let prev = cache.get(r.id)
-    if (!prev || prev.signature !== signature) {
-      const el = renderRow(r, prev?.el)
-      if (prev?.el?.open && el) el.open = true
-      if (prev?.el !== el) {
-        if (prev?.el === before && before) before = before.nextSibling
-        prev?.el?.remove()
-      }
-      prev = { el, signature }
-      cache.set(r.id, prev)
-    }
-    if (!prev.el) continue
-    if (before !== prev.el) rows.insertBefore(prev.el, before)
-    before = prev.el.nextSibling
-  }
-  for (const [id, r] of cache)
-    if (!ids.has(id)) {
-      r.el?.remove()
-      cache.delete(id)
-    }
-  $('older').hidden = !state.older
-  $('activity').textContent = state.working
-    ? state.status + '…'
-    : state.lastError || (!state.ready ? 'Loading thread…' : '')
-  $('tasks').hidden = !state.tasks?.length
-  $('tasks').replaceChildren(
-    ...(state.tasks || []).map((task) =>
-      task.id
-        ? button('↗ ' + task.title.slice(0, 52) + ' · ' + task.status, () => openThread(task.id))
-        : node('span', task.status),
-    ),
-  )
-  $('queue').hidden = !state.queued?.length
-  $('queue').textContent = state.queued?.map((q) => 'Queued  ·  ' + (q || 'Message')).join('\n') || ''
-  if (loadingOlder && scroll.scrollHeight > oldHeight) {
-    scroll.scrollTop += scroll.scrollHeight - oldHeight
+  let state,
+    selection,
+    runtime,
+    interaction,
+    pending,
+    online = false,
+    modelKey = '',
+    listKey = '',
     loadingOlder = false
-  } else if (stick) scroll.scrollTop = scroll.scrollHeight
-}
-function review() {
-  const panel = $('review'),
-    q = state.pending?.[0]
-  panel.hidden = !q
-  if (!q) return
-  if (q.type !== 'approval') {
-    panel.textContent = 'This request needs your attention in T3 Code. Return here after answering it.'
-    return
+  let prefs = initial.preferences
+  edit.value = initial.draft
+  let draft = initial.draft
+  let questionKey = '',
+    queueKey = '',
+    taskKey = ''
+  const id = initial.id
+  const currentProvider = () => state?.providers.find((x) => x.id === selection?.instanceId)
+  const currentModel = () => currentProvider()?.models.find((x) => x.slug === selection?.model)
+  const openThread = (thread) => {
+    $('history').hidden = true
+    post({ kind: 'openThread', thread })
   }
-  panel.replaceChildren(
-    node('strong', 'Approval requested'),
-    node(
-      'div',
-      [q.prompt, q.reason, ...(q.hooks?.files || []), ...(q.hooks?.commands || []).map((c) => c.command)]
-        .filter(Boolean)
-        .join('\n'),
-    ),
-  )
-  for (const o of q.options ?? [
-    { decision: 'decline', label: 'Decline' },
-    { decision: 'accept', label: 'Allow once' },
-  ]) {
-    if (o.decision === 'accept' && !q.prompt?.trim()) continue
-    const b = button(o.label, () => dispatch('approve', { decision: o.decision, request: q.request }))
-    if (o.warning) b.title = o.warning
-    panel.append(b)
+  function notice(text, retry = false, canStart = false) {
+    const el = $('notice')
+    el.replaceChildren(node('div', text))
+    el.append(
+      button(retry ? 'Reconnect' : 'Dismiss', () => {
+        el.hidden = true
+        if (retry) post({ kind: 'retry' })
+      }),
+    )
+    if (canStart) el.append(button('Start local server', () => post({ kind: 'startServer' })))
+    el.hidden = false
   }
-}
-function resize() {
-  edit.style.height = 'auto'
-  edit.style.height = Math.max(44, edit.scrollHeight) + 'px'
-  update()
-}
-edit.oninput = () => {
-  resize()
-  post({ kind: 'draft', hasText: !!edit.value })
-}
-edit.onkeydown = (e) => {
-  if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.altKey) {
-    e.preventDefault()
-    if (!$('send').disabled) dispatch('send')
-  }
-}
-for (const kind of ['send', 'register', 'steer', 'delegate', 'fork', 'older'])
-  $(kind).onclick = () => dispatch(kind)
-$('stop').onclick = () => {
-  if (confirm('Stop this turn and its delegated work?')) dispatch('stop')
-}
-$('shell').onclick = () => post({ kind: 'shell' })
-window.receive = (m) => {
-  if (m.kind === 'focus') {
-    edit.focus()
-    return
-  }
-  if (m.kind === 'insert') {
-    edit.value += (edit.value ? '\n\n' : '') + m.text
-    edit.oninput()
-    edit.focus()
-    return
-  }
-  if (m.kind === 'history') {
-    $('recent').click()
-    return
-  }
-  if (m.kind === 'offline') {
-    online = false
-    pending = null
-    notice(m.message, true)
-    update()
-    return
-  }
-  if (m.kind === 'ok' || m.kind === 'error') {
-    if (m.kind === 'error') notice(m.message)
-    if (pending && m.nonce === pending.nonce) {
-      if (
-        m.kind === 'ok' &&
-        ['send', 'steer', 'delegate'].includes(pending.kind) &&
-        edit.value === pending.text
-      ) {
-        edit.value = ''
-        edit.oninput()
-      }
-      if (m.kind === 'error' && state.thread) {
-        selection = state.selection
-        runtime = state.runtime
-        interaction = state.interaction
-        renderModels()
-      }
-      pending = null
-      loadingOlder = false
-      update()
+  function update() {
+    const ready = !!(online && state?.ready && state?.project && !pending)
+    const canSend =
+      ready && !!edit.value.trim() && !!(state.thread || (currentProvider()?.ready && currentModel()))
+    $('send').disabled = !canSend
+    $('send').textContent = state?.working ? '↗' : '↑'
+    $('send').title = state?.working ? 'Queue after the current turn' : 'Send message'
+    for (const id of ['stop', 'delegate', 'steer']) {
+      $(id).hidden = !state?.working
+      $(id).disabled = id === 'stop' ? !ready : !canSend
     }
-    return
+    $('keys').hidden = !!state?.working
+    for (const id of ['model', 'mode', 'effort', 'runtime', 'fork', 'options'])
+      $(id).disabled = !ready || !!state?.working
+    $('diff').disabled = !ready
+    for (const control of $('model-options').querySelectorAll('select,input'))
+      control.disabled = !ready || !!state?.working
+    for (const control of $('review').querySelectorAll('button')) control.disabled = !ready
+    $('register').disabled = !online || !!pending
+    $('status').textContent = !online
+      ? 'Disconnected'
+      : pending
+        ? 'Sending…'
+        : (state?.status || '') + (state?.working ? '  ·  Return queues a message' : '')
   }
-  if (m.kind !== 'state') return
-  const fresh = !state || m.thread !== state.thread
-  if (!online) $('notice').hidden = true
-  online = true
-  state = m
-  if (fresh || m.thread || !currentModel()) {
-    selection = m.selection
-    runtime = m.runtime
-    interaction = m.interaction
+  function dispatch(kind, extra = {}) {
+    if (pending || !online) return
+    const nonce = crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()
+    const text = edit.value
+    pending = { nonce, kind, text }
+    $('notice').hidden = true
+    if (kind === 'older') loadingOlder = true
+    post({
+      kind,
+      nonce,
+      thread: state.thread,
+      checkout: state.path,
+      selection,
+      runtime,
+      interaction,
+      text,
+      ...extra,
+    })
+    update()
   }
-  $('location').textContent = m.path.split('/').filter(Boolean).slice(-2).join(' / ')
-  $('location').title = m.path
-  $('heading').textContent = 'New agent'
-  $('hint').textContent = m.project
-    ? m.providers.some((p) => p.ready)
-      ? 'Working in ' + m.path
-      : 'No provider is ready. Check Providers in T3 Code.'
-    : 'Add ' + m.path + ' as a project to start a conversation here.'
-  $('register').hidden = !!m.project
-  $('fork').hidden = !m.thread
-  $('transcript').hidden = !m.thread
-  $('empty').hidden = !!m.thread
-  const list = JSON.stringify(m.history)
-  if (list !== listKey || fresh) {
-    renderHistory()
-    listKey = list
+  function renderModels() {
+    const key = JSON.stringify([state.providers, selection, runtime, interaction])
+    if (key === modelKey) return
+    modelKey = key
+    const picker = $('model')
+    picker.replaceChildren()
+    for (const p of state.providers) {
+      const group = node('optgroup')
+      group.label = p.name + (p.ready ? '' : ' · Unavailable')
+      group.disabled = !p.ready
+      for (const model of p.models) {
+        const option = new Option(
+          p.name + '  ·  ' + model.name,
+          JSON.stringify({ instanceId: p.id, model: model.slug }),
+        )
+        option.selected = p.id === selection.instanceId && model.slug === selection.model
+        group.append(option)
+      }
+      picker.append(group)
+    }
+    if (!currentModel())
+      picker.add(new Option(selection.model || 'No provider available', '', true, true))
+    picker.title = picker.selectedOptions[0]?.textContent || 'Provider and model'
+    $('mode').value = interaction
+    $('mode').hidden = currentProvider()?.interaction === false
+    const supported = currentProvider()?.modes
+    const access = $('runtime')
+    access.replaceChildren()
+    for (const k of Object.keys(modes)) {
+      if (!supported?.length || supported.includes(k) || runtime === k)
+        access.add(new Option(modes[k], k))
+    }
+    access.value = runtime
+    access.dataset.access = runtime
+    access.title = 'Agent permissions · ' + (modes[runtime] || runtime)
+    const descriptor = currentModel()?.options?.find(
+      (o) => o.type === 'select' && o.role === 'reasoning',
+    )
+    const effort = $('effort')
+    effort.hidden = !descriptor?.options?.length
+    if (!effort.hidden) {
+      effort.dataset.key = descriptor.id
+      effort.replaceChildren(...descriptor.options.map((o) => new Option(o.label, o.id)))
+      const value =
+        selection.options?.find((o) => o.id === descriptor.id)?.value ??
+        descriptor.currentValue ??
+        descriptor.options.find((o) => o.isDefault)?.id
+      if (value) effort.value = value
+    }
   }
-  renderModels()
-  review()
-  renderMessages()
-  update()
+  function renderOptions() {
+    const container = $('model-options')
+    container.replaceChildren()
+    const descriptors = (currentModel()?.options || []).filter(
+      (o) =>
+        o.role !== 'reasoning' && (o.type === 'boolean' || (o.type === 'select' && o.options?.length)),
+    )
+    $('options').hidden = !descriptors.length
+    if (!descriptors.length) container.hidden = true
+    for (const descriptor of descriptors) {
+      const label = node('label', descriptor.label)
+      const value =
+        selection.options?.find((o) => o.id === descriptor.id)?.value ?? descriptor.currentValue
+      const control = node(descriptor.type === 'boolean' ? 'input' : 'select')
+      if (descriptor.type === 'boolean') {
+        control.type = 'checkbox'
+        control.checked = value === true
+      } else {
+        for (const option of descriptor.options)
+          control.add(
+            new Option(
+              option.label,
+              option.id,
+              false,
+              option.id === value || (value == null && option.isDefault),
+            ),
+          )
+      }
+      control.onchange = () => {
+        selection = {
+          ...selection,
+          options: [
+            ...(selection.options || []).filter((o) => o.id !== descriptor.id),
+            { id: descriptor.id, value: control.type === 'checkbox' ? control.checked : control.value },
+          ],
+        }
+        changed('model')
+      }
+      label.append(control)
+      container.append(label)
+    }
+  }
+  $('options').onclick = () => {
+    $('model-options').hidden = !$('model-options').hidden
+  }
+  function changed(kind) {
+    renderModels()
+    update()
+    renderOptions()
+    if (state.thread) dispatch(kind)
+    else {
+      prefs = { selection, runtime, interaction }
+      post({ kind: 'preferences', value: prefs })
+    }
+  }
+  $('model').onchange = () => {
+    if (!$('model').value) return
+    selection = JSON.parse($('model').value)
+    const supported = currentProvider()?.modes
+    if (!state.thread && supported?.length && !supported.includes(runtime)) runtime = supported[0]
+    changed('model')
+  }
+  $('effort').onchange = () => {
+    const e = $('effort'),
+      id = e.dataset.key
+    selection = {
+      ...selection,
+      options: [...(selection.options || []).filter((x) => x.id !== id), { id, value: e.value }],
+    }
+    changed('model')
+  }
+  $('mode').onchange = () => {
+    interaction = $('mode').value
+    changed('mode')
+  }
+  $('runtime').onchange = () => {
+    runtime = $('runtime').value
+    changed('runtime')
+  }
+
+  function renderHistory() {
+    const query = $('find').value.trim().toLowerCase()
+    const list = state.history.filter((x) => x.id !== state.thread)
+    function row(x) {
+      const b = button('', () => openThread(x.id))
+      b.className = 'thread'
+      b.title = x.title + ' · ' + x.model
+      b.append(
+        node('span', x.title),
+        node('small', ['Working', 'Review', 'Question'].includes(x.status) ? x.status : x.model),
+      )
+      return b
+    }
+    $('suggestions').replaceChildren(
+      ...(list.length ? [node('div', 'Resume in a tab', 'label'), ...list.slice(0, 4).map(row)] : []),
+    )
+    const result = list.filter((x) => (x.title + ' ' + x.model).toLowerCase().includes(query))
+    $('matches').replaceChildren(
+      ...(result.length ? result.map(row) : [node('p', 'No matching threads in this checkout.')]),
+    )
+  }
+  $('recent').onclick = () => {
+    if (!state) return
+    $('history').hidden = !$('history').hidden
+    if (!$('history').hidden) {
+      $('find').value = ''
+      renderHistory()
+      $('find').focus()
+    }
+  }
+  $('find').oninput = renderHistory
+  $('find').onkeydown = (e) => {
+    if (e.key === 'Enter') $('matches').querySelector('button')?.click()
+  }
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      $('history').hidden = true
+      edit.focus()
+    }
+  })
+  root.addEventListener('mousedown', (e) => {
+    if (!e.target.closest('#history,#recent')) $('history').hidden = true
+  })
+
+  function renderRow(row, previous, selected) {
+    switch (row.type) {
+      case 'user_message':
+        return markdown(
+          [row.text, ...(row.attachments || [])].filter(Boolean).join('\n'),
+          true,
+          previous,
+          post,
+          selected,
+        )
+      case 'assistant_message':
+      case 'proposed_plan':
+        return markdown(row.text || row.markdown || '', false, previous, post, selected)
+      case 'todo_list': {
+        const plan = node('article')
+        for (const s of row.steps || [])
+          plan.append(node('div', (s.status === 'completed' ? '✓  ' : '○  ') + s.text))
+        return plan
+      }
+      case 'thread_created':
+      case 'fork':
+      case 'subagent': {
+        const child = row.childThreadId || row.targetThreadId
+        if (child) return button('↗ ' + (row.title || 'Open related agent'), () => openThread(child))
+        break
+      }
+      case 'notification':
+      case 'system_notice':
+      case 'error':
+        return node('p', row.message || row.error || row.title, 'warn')
+      case 'agent_message':
+      case 'assistant_text':
+        return markdown(row.text || row.markdown || '', false, previous, post, selected)
+      case 'command_execution':
+      case 'dynamic_tool':
+      case 'file_change':
+      case 'web_search':
+      case 'file_search':
+      case 'reasoning': {
+        const detail = node('details')
+        detail.append(
+          node(
+            'summary',
+            (row.status === 'failed' ? '! ' : '') +
+              (row.title ||
+                row.fileName ||
+                row.toolName ||
+                row.description ||
+                row.type.replaceAll('_', ' ')),
+          ),
+        )
+        const text = [
+          row.input,
+          row.diffStr,
+          row.output,
+          row.text,
+          row.error,
+          row.outputOmitted ? 'Full output available in T3 Code.' : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+        if (row.additions != null || row.deletions != null)
+          detail.firstChild.append(
+            node('small', '  +' + (row.additions || 0) + ' −' + (row.deletions || 0)),
+          )
+        if (text) {
+          const pre = node('pre')
+          if (row.diffStr) {
+            for (const line of text.split('\n'))
+              pre.append(
+                node(
+                  'span',
+                  line + '\n',
+                  line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '',
+                ),
+              )
+          } else pre.textContent = text
+          detail.append(pre)
+        }
+        if (row.exitCode != null) detail.append(node('small', 'Exit ' + row.exitCode))
+        return detail
+      }
+    }
+    return null
+  }
+  const cache = new Map()
+  // WebKit can expose a collapsed range on the host while the user has
+  // selected text inside its shadow tree. Inspect the composed endpoints.
+  function selectedRange() {
+    const selection = document.getSelection()
+    if (!selection?.rangeCount) return null
+    let selected = selection.getRangeAt(0)
+    if (selection.getComposedRanges) {
+      try {
+        selected = selection.getComposedRanges({ shadowRoots: [root] })[0] || selected
+      } catch {
+        // Safari 17 takes shadow roots as positional arguments.
+        selected = selection.getComposedRanges(root)[0] || selected
+      }
+    }
+    if (
+      root.contains(selected.startContainer) &&
+      root.contains(selected.endContainer) &&
+      !selected.collapsed
+    ) {
+      const range = new Range()
+      range.setStart(selected.startContainer, selected.startOffset)
+      range.setEnd(selected.endContainer, selected.endOffset)
+      return range
+    }
+    // Earlier WebKit versions expose only the boundary around the host.
+    if (
+      selection.toString() &&
+      (selection.anchorNode === host || selection.anchorNode === host.parentNode)
+    ) {
+      const range = new Range()
+      range.selectNodeContents($('rows'))
+      return range
+    }
+    return null
+  }
+  let deferred = false
+  function renderMessages() {
+    const selecting = selectedRange()
+    deferred = false
+    const stick = !selecting && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 85
+    const oldHeight = scroll.scrollHeight
+    const rows = $('rows'),
+      ids = new Set()
+    let before = rows.firstChild
+    for (const r of state.rows || []) {
+      ids.add(r.id)
+      const signature = JSON.stringify(r)
+      let prev = cache.get(r.id)
+      if (!prev || prev.signature !== signature) {
+        // Keep a selected range in an actively changing paragraph until selection ends.
+        const selected = prev?.el && selecting?.intersectsNode(prev.el)
+        if (selected && !prev.el.matches('article.answer,article.user')) {
+          deferred = true
+          before = prev.el.nextSibling
+          continue
+        }
+        const el = renderRow(r, prev?.el, selected ? selecting : null)
+        if (prev?.el?.open && el) el.open = true
+        if (prev?.el !== el) {
+          if (prev?.el === before && before) before = before.nextSibling
+          prev?.el?.remove()
+        }
+        if (selected) deferred = true
+        prev = { el, signature: selected ? null : signature }
+        cache.set(r.id, prev)
+      }
+      if (!prev.el) continue
+      if (before !== prev.el) rows.insertBefore(prev.el, before)
+      before = prev.el.nextSibling
+    }
+    for (const [id, r] of cache)
+      if (!ids.has(id)) {
+        r.el?.remove()
+        cache.delete(id)
+      }
+    $('older').hidden = !state.older
+    $('activity').textContent = state.working
+      ? state.status + '…'
+      : state.lastError || (!state.ready ? 'Loading thread…' : '')
+    const nextTasks = JSON.stringify(state.tasks)
+    if (taskKey !== nextTasks) {
+      taskKey = nextTasks
+      $('tasks').hidden = !state.tasks?.length
+      $('tasks').replaceChildren(
+        ...(state.tasks || []).map((task) => {
+          const b = task.id
+            ? button('↗ ' + (task.title || 'Child').slice(0, 52) + ' · ' + task.status, () =>
+                openThread(task.id),
+              )
+            : node('span', task.status)
+          b.title = task.progress || task.result || task.title || ''
+          return b
+        }),
+      )
+    }
+    const nextQueue = JSON.stringify(state.queued)
+    if (nextQueue !== queueKey) {
+      queueKey = nextQueue
+      $('queue').hidden = !state.queued?.length
+      $('queue').replaceChildren(
+        ...(state.queued || []).map((q) => {
+          const row = node('div')
+          row.append(
+            node('span', 'Queued  ·  ' + (q.text || 'Message')),
+            button('Edit', async () => {
+              const text = await dialogs.edit('Edit queued message', q.text || '', true)
+              if (text?.trim()) dispatch('editQueued', { item: q.id, text })
+            }),
+            button('Cancel', () => dispatch('removeQueued', { item: q.id })),
+          )
+          return row
+        }),
+      )
+    }
+    if (loadingOlder && scroll.scrollHeight > oldHeight) {
+      scroll.scrollTop += scroll.scrollHeight - oldHeight
+      loadingOlder = false
+    } else if (stick) scroll.scrollTop = scroll.scrollHeight
+  }
+  function review() {
+    const panel = $('review'),
+      q = state.pending?.[0]
+    const key = JSON.stringify(q)
+    if (key === questionKey) return
+    questionKey = key
+    panel.hidden = !q
+    panel.replaceChildren()
+    if (!q) return
+    if (q.type === 'question') {
+      const answers = Object.create(null)
+      const checks = []
+      for (const question of q.questions) {
+        const field = node('fieldset')
+        field.append(node('legend', question.header), node('div', question.question))
+        const custom = node('input')
+        custom.type = 'text'
+        custom.placeholder = 'Your answer'
+        custom.autocomplete = 'off'
+        if (question.initialAnswer !== undefined) {
+          custom.value = question.initialAnswer
+          answers[question.id] = { customAnswer: custom.value }
+        }
+        for (const option of question.options) {
+          const value = option.value ?? option.label
+          const label = node('label'),
+            check = node('input')
+          check.type = question.multiSelect ? 'checkbox' : 'radio'
+          check.name = 'answer-' + question.id
+          label.append(check, node('span', option.label))
+          label.title = option.description || ''
+          field.append(label)
+          checks.push(
+            () =>
+              (check.checked = isPendingUserInputOptionSelected(question, answers[question.id], value)),
+          )
+          check.onchange = () => {
+            answers[question.id] = togglePendingUserInputOptionSelection(
+              question,
+              answers[question.id],
+              value,
+            )
+            custom.value = ''
+            for (const refresh of checks) refresh()
+          }
+        }
+        if (question.allowCustomAnswer !== false) {
+          custom.oninput = () => {
+            answers[question.id] = setPendingUserInputCustomAnswer(
+              question,
+              answers[question.id],
+              custom.value,
+            )
+            for (const refresh of checks) refresh()
+          }
+          field.append(custom)
+        }
+        panel.append(field)
+      }
+      panel.append(
+        button('Submit answers', () => {
+          if (!buildPendingUserInputAnswers(q.questions, answers))
+            return notice('Answer the required questions first.')
+          dispatch('answer', { request: q.request, answers })
+        }),
+      )
+      return
+    }
+    if (q.type !== 'approval') {
+      panel.textContent = q.reason || 'This private request requires the original T3 Code client.'
+      return
+    }
+    panel.append(
+      node('strong', q.app ? 'Approval requested by ' + q.app : 'Approval requested'),
+      node(
+        'div',
+        [
+          q.prompt,
+          q.reason,
+          q.override === 'ask_rule'
+            ? 'Your approval rule applies.'
+            : q.override === 'provider_check'
+              ? 'Required by the provider.'
+              : '',
+          q.hooks?.branch,
+          ...(q.hooks?.files || []),
+          ...(q.hooks?.commands || []).map((c) => c.command),
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        'detail',
+      ),
+    )
+    for (const o of q.options ?? [
+      { decision: 'decline', label: 'Decline' },
+      { decision: 'accept', label: 'Allow once' },
+      { decision: 'acceptForSession', label: 'Allow this session' },
+      { decision: 'cancel', label: 'Cancel' },
+    ]) {
+      if (o.decision.startsWith('accept') && !q.prompt?.trim()) continue
+      const b = button(o.label, async () => {
+        if (o.decision === 'acceptForSession' || o.decision === 'acceptAlways' || o.warning) {
+          if (
+            !(await dialogs.confirm(
+              o.label,
+              o.warning || 'This permission may apply to later actions in this session.',
+              'Confirm',
+            ))
+          )
+            return
+        }
+        if (state.pending?.[0]?.request === q.request)
+          dispatch('approve', { decision: o.decision, request: q.request })
+      })
+      if (o.decision === 'accept') b.className = 'approve'
+      b.title = o.warning || ''
+      panel.append(b)
+    }
+  }
+  function resize() {
+    edit.style.height = 'auto'
+    edit.style.height = Math.max(44, edit.scrollHeight) + 'px'
+    update()
+  }
+  edit.oninput = () => {
+    resize()
+    if (edit.value !== draft) {
+      const base = draft
+      draft = edit.value
+      post({ kind: 'draft', text: draft, base })
+    }
+  }
+  edit.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      if (!$('send').disabled) dispatch('send')
+    }
+  }
+  for (const kind of ['send', 'register', 'steer', 'delegate', 'fork', 'older'])
+    $(kind).onclick = () => dispatch(kind)
+  $('stop').onclick = () => {
+    dialogs.confirm('Stop this turn?', 'T3 will also stop its delegated work.', 'Stop').then((yes) => {
+      if (yes) dispatch('stop')
+    })
+  }
+  $('shell').onclick = () => post({ kind: 'shell' })
+  $('diff').onclick = () => dispatch('diff')
+  const receive = (m) => {
+    if (m.kind === 'diff') {
+      dialogs.diff(m.text, m.truncated)
+      return
+    }
+    if (m.kind === 'focus') {
+      edit.focus()
+      return
+    }
+    if (m.kind === 'insert') {
+      edit.value += (edit.value ? '\n\n' : '') + m.text
+      edit.oninput()
+      edit.focus()
+      return
+    }
+    if (m.kind === 'history') {
+      $('recent').click()
+      return
+    }
+    if (m.kind === 'offline') {
+      online = false
+      pending = null
+      notice(m.message, true, m.canStart)
+      update()
+      return
+    }
+    if (m.kind === 'ok' || m.kind === 'error') {
+      if (m.kind === 'error') notice(m.message)
+      if (pending && m.nonce === pending.nonce) {
+        if (
+          m.kind === 'ok' &&
+          ['send', 'steer', 'delegate'].includes(pending.kind) &&
+          edit.value === pending.text
+        ) {
+          edit.value = ''
+          edit.oninput()
+        }
+        if (m.kind === 'error' && state.thread) {
+          selection = state.selection
+          runtime = state.runtime
+          interaction = state.interaction
+          renderModels()
+        }
+        pending = null
+        loadingOlder = false
+        update()
+      }
+      return
+    }
+    if (m.kind !== 'state') return
+    const fresh = !state || m.thread !== state.thread
+    if (!online) $('notice').hidden = true
+    online = true
+    state = m
+    if (fresh || m.thread || !currentModel()) {
+      selection = m.selection
+      runtime = m.runtime
+      interaction = m.interaction
+    }
+    if (
+      fresh &&
+      !m.thread &&
+      prefs?.selection &&
+      m.providers.some(
+        (p) =>
+          p.ready &&
+          p.id === prefs.selection.instanceId &&
+          p.models.some((o) => o.slug === prefs.selection.model),
+      )
+    ) {
+      selection = prefs.selection
+      runtime = prefs.runtime
+      interaction = prefs.interaction
+    }
+    $('diff').hidden = !m.changes
+    $('location').textContent = m.path.split('/').filter(Boolean).slice(-2).join(' / ')
+    $('location').title = m.path
+    $('heading').textContent = 'New agent'
+    $('hint').textContent = m.project
+      ? m.providers.some((p) => p.ready)
+        ? 'Working in ' + m.path
+        : 'No provider is ready. Check Providers in T3 Code.'
+      : 'Add ' + m.path + ' as a project to start a conversation here.'
+    $('register').hidden = !!m.project
+    $('fork').hidden = !m.thread
+    $('transcript').hidden = !m.thread
+    $('empty').hidden = !!m.thread
+    const list = JSON.stringify(m.history)
+    if (list !== listKey || fresh) {
+      renderHistory()
+      listKey = list
+    }
+    renderModels()
+    renderOptions()
+    review()
+    renderMessages()
+    update()
+  }
+  const onSelection = () => {
+    if (state && deferred && !selectedRange()) renderMessages()
+  }
+  document.addEventListener('selectionchange', onSelection)
+  resize()
+  return {
+    id,
+    receive,
+    focus() {
+      if (!selectedRange()) edit.focus({ preventScroll: true })
+    },
+    resize,
+    history() {
+      $('recent').click()
+    },
+    get draft() {
+      return draft
+    },
+    restore(value) {
+      if (value !== draft) {
+        draft = value
+        edit.value = value
+        resize()
+      }
+    },
+    dispose() {
+      document.removeEventListener('selectionchange', onSelection)
+    },
+  }
 }
-post({ kind: 'ready' })

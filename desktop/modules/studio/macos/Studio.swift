@@ -141,7 +141,10 @@ private final class StudioView: LocalStudio_StudioView {
     // A bounded number of outstanding WebKit calls lets the pipe provide backpressure.
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let slots = DispatchSemaphore(value: 4)
-      while let bytes = try? stream.read(upToCount: 65536), !bytes.isEmpty {
+      while true {
+        // A pipe can remain live indefinitely without filling a 64 KiB read.
+        let bytes = stream.availableData
+        guard !bytes.isEmpty else { break }
         slots.wait()
         let chunk = bytes.base64EncodedString()
         DispatchQueue.main.async { [weak self] in
@@ -150,8 +153,14 @@ private final class StudioView: LocalStudio_StudioView {
             return
           }
           self.page.callAsyncJavaScript(
-            "window.__native('data', chunk)", arguments: ["chunk": chunk], in: nil, in: .page
-          ) { _ in slots.signal() }
+            "return await window.__native('data', chunk)", arguments: ["chunk": chunk], in: nil, in: .page
+          ) { result in
+            if case .failure(let error) = result,
+              (error as NSError).code == WKError.javaScriptExceptionOccurred.rawValue {
+              try? self.emitStatus("Workspace view could not process a message.")
+            }
+            slots.signal()
+          }
         }
       }
       DispatchQueue.main.async { [weak self] in

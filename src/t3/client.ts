@@ -244,12 +244,25 @@ export class T3 {
   cancelQueue(threadId: string, runId: string) {
     return this.#dispatch({ type: 'queued-run.cancel', threadId, runId })
   }
+  editQueue(threadId: string, runId: string, text: string) {
+    if (!text.trim()) throw Error('Enter a message to queue.')
+    return this.#dispatch({ type: 'queued-run.edit', threadId, runId, text })
+  }
+  startQueue(threadId: string, runId: string) {
+    return this.#dispatch({ type: 'queued-run.start', threadId, runId })
+  }
   answer(
     threadId: string,
     requestId: string,
     response: { decision: Decision } | { answers: Record<string, unknown> },
   ) {
-    return this.#dispatch({ type: 'runtime-request.respond', threadId, requestId, ...human, ...response })
+    return this.#dispatch({
+      type: 'runtime-request.respond',
+      threadId,
+      requestId,
+      ...human,
+      ...response,
+    })
   }
 
   async fork(sourceThreadId: string) {
@@ -294,8 +307,14 @@ export class T3 {
     return result.item
   }
   async diff(threadId: string, toTurnCount: number) {
-    const result = await this.rpc.call<Diff>('orchestration.getFullThreadDiff', { threadId, toTurnCount })
-    return [result.diff, ...(result.repositories ?? []).map((d) => 'Repository ' + d.name + '\n' + d.diff)]
+    const result = await this.rpc.call<Diff>('orchestration.getFullThreadDiff', {
+      threadId,
+      toTurnCount,
+    })
+    return [
+      result.diff,
+      ...(result.repositories ?? []).map((d) => 'Repository ' + d.name + '\n' + d.diff),
+    ]
       .filter(Boolean)
       .join('\n')
   }

@@ -1,18 +1,20 @@
 {
   "name": "t3rex",
-  "version": "0.2.0",
+  "version": "0.3.0-alpha.1",
   "private": true,
+  "packageManager": "pnpm@12.24.0",
   "type": "module",
-  "description": "Native macOS sessions with terminal and T3 agent panes",
+  "description": "Experimental Expo Exact terminal and T3 workspace for macOS and Linux",
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node integration/build.mjs",
+    "build": "bash scripts/build.sh",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:integration": "node --test test/server.integration.ts",
-    "test:native": "node test/native/trial.ts"
+    "test:desktop": "bash scripts/test-desktop.sh",
+    "assets": "node scripts/assets.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

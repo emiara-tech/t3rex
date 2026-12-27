@@ -1,12 +1,20 @@
 // One process per app, one authenticated T3 connection, independent thread subscriptions.
 // Only the native host may open/close a pane or choose the folder.
 import { createInterface } from 'node:readline'
-import { Connection, localOptions } from './t3/connection.ts'
+import { Connection, localOptions, startServer, ServerMissing } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
-import { available, Directory, status, isWorking } from './t3/state.ts'
+import { available, status, isWorking } from './t3/state.ts'
 import type { Selection, Runtime, Interaction, Decision } from './t3/types.ts'
 
+import { checkout, conversationContext as context, type Checkout } from './t3/checkout.ts'
+import {
+  buildPendingUserInputAnswers,
+  type PendingUserInputDraftAnswer,
+} from '../vendor/t3/pendingUserInput.ts'
+
 type Action = {
+  answers: Record<string, PendingUserInputDraftAnswer>
+  checkout?: string
   id: string
   kind: string
   folder: string
@@ -24,6 +32,7 @@ type Pane = {
   id: string
   folder: string
   thread?: string
+  checkout?: Checkout
   client?: T3
   timer?: NodeJS.Timeout
   busy?: boolean
@@ -36,31 +45,6 @@ let live: T3 | undefined,
 let retry: NodeJS.Timeout | undefined
 function emit(p: Pane, payload: object) {
   if (panes.get(p.id) === p) process.stdout.write(JSON.stringify({ id: p.id, ...payload }) + '\n')
-}
-function context(d: Directory, p: Pane) {
-  const current = p.thread ? d.threads.get(p.thread) : undefined
-  const match = d.worktreeThread(p.folder)
-  const base = d.findProject(p.folder)
-  const worktree =
-    match?.worktreePath && (!base || match.worktreePath.length >= base.workspaceRoot.length)
-      ? match
-      : undefined
-  const project = current
-    ? d.projects.get(current.projectId)
-    : worktree
-      ? d.projects.get(worktree.projectId)
-      : base
-  const path =
-    current?.worktreePath ??
-    (current ? project?.workspaceRoot : (worktree?.worktreePath ?? project?.workspaceRoot)) ??
-    p.folder
-  const draft = d.draft(project)
-  // "Here" always means this checkout, even if the desktop defaults to a new worktree.
-  draft.workspaceStrategy =
-    worktree?.worktreePath || current?.worktreePath
-      ? { type: 'existing_worktree', worktreePath: path }
-      : { type: 'root' }
-  return { current, project, path, draft }
 }
 function snapshot(p: Pane) {
   const c = p.client
@@ -81,19 +65,20 @@ function snapshot(p: Pane) {
           updated: x.updatedAt,
         }))
     : []
-  const providers = d
-    .providers(draft.projectId)
-    .map((x) => ({
-      id: x.instanceId,
-      name: x.displayName || x.instanceId,
-      ready: available(x),
-      modes: x.supportedRuntimeModes,
-      models: x.models.map((m) => ({
-        name: m.name,
-        slug: m.slug,
-        options: m.capabilities?.optionDescriptors,
-      })),
-    }))
+  const providers = d.providers(draft.projectId).map((x) => ({
+    id: x.instanceId,
+    name: x.displayName || x.instanceId,
+    ready: available(x),
+    driver: x.driver,
+    detail: x.unavailableReason || x.message,
+    interaction: x.showInteractionModeToggle !== false,
+    modes: x.supportedRuntimeModes,
+    models: x.models.map((m) => ({
+      name: m.name,
+      slug: m.slug,
+      options: m.capabilities?.optionDescriptors,
+    })),
+  }))
   const rows = v?.rows
     .filter((r) => v.visible(r))
     .map((r) => {
@@ -114,6 +99,12 @@ function snapshot(p: Pane) {
         targetThreadId,
         outputOmitted,
         attachments,
+        exitCode,
+        additions,
+        deletions,
+        streaming,
+        phase,
+        progress,
       } = r
       const format = (s: unknown) => (typeof s === 'string' ? s : JSON.stringify(s, null, 2))
       return {
@@ -134,6 +125,12 @@ function snapshot(p: Pane) {
         attachments: attachments?.map((a) => a.name),
         error: r.failure?.message,
         outputOmitted,
+        exitCode,
+        additions,
+        deletions,
+        streaming,
+        phase,
+        progress,
         input: format(r.input)?.slice(0, 8000),
         output: format(r.output)?.slice(0, 16000),
       }
@@ -142,19 +139,26 @@ function snapshot(p: Pane) {
     if (
       !row ||
       t?.pendingRuntimeRequest?.userOnly ||
-      request.responseCapability.type === 'not_resumable' ||
-      row.type !== 'approval_request'
+      request.responseCapability.type === 'not_resumable'
     )
-      return { type: 'private' }
+      return { type: 'private', reason: request.responseCapability.reason }
+    if (row.type === 'user_input_request' && row.questions?.length)
+      return {
+        type: 'question',
+        request: request.id,
+        questions: row.questions,
+      }
+    if (row.type !== 'approval_request') return { type: 'private' }
     return {
       type: 'approval',
       request: request.id,
       prompt: row.prompt,
       reason: row.reason,
+      override: row.fullAccessOverride,
+      app: row.appName,
+      requestKind: row.requestKind,
       hooks: row.pushHooks,
-      options: row.options?.filter(
-        (o) => o.scope !== 'project' && ['accept', 'decline', 'cancel'].includes(o.decision),
-      ),
+      options: row.options?.filter((o) => o.scope !== 'project'),
     }
   })
   emit(p, {
@@ -174,11 +178,15 @@ function snapshot(p: Pane) {
     rows,
     pending,
     older: !!(v?.cursor || v?.gap),
-    queued: v?.queued.map((run) => v.queuedText(run)),
+    version: socket?.server.version,
+    changes: v?.turnCount ?? 0,
+    queued: v?.queued.map((run) => ({ id: run.id, text: v.queuedText(run) })),
     tasks: [...(v?.tasks.values() ?? [])].map((x) => ({
       id: x.childThreadId,
       title: x.title || x.prompt,
       status: x.status,
+      progress: x.progress,
+      result: x.result?.slice(0, 2000),
     })),
     lastError: t?.lastError,
   })
@@ -210,7 +218,7 @@ function offline(error: Error) {
   for (const p of panes.values()) {
     p.client?.stop()
     p.client = undefined
-    emit(p, { kind: 'offline', message: error.message })
+    emit(p, { kind: 'offline', message: error.message, canStart: error instanceof ServerMissing })
   }
   clearTimeout(retry)
   if (!closing && panes.size) retry = setTimeout(connect, 4500)
@@ -244,7 +252,8 @@ async function action(p: Pane, m: Action) {
   const c = p.client
   if (!c) throw Error('Waiting for T3 Code. Your draft has been kept.')
   const { current: t, draft, project } = context(c.directory, p)
-  if ((p.thread ?? null) !== (m.thread ?? null)) throw Error('The active conversation changed. Try again.')
+  if ((p.thread ?? null) !== (m.thread ?? null))
+    throw Error('The active conversation changed. Try again.')
   if (m.kind === 'register' && !p.thread && !project) {
     await c.addProject(p.folder)
     return
@@ -252,6 +261,10 @@ async function action(p: Pane, m: Action) {
   if (m.kind === 'send' || m.kind === 'steer' || m.kind === 'delegate') {
     if (!m.text.trim()) throw Error('Enter a message first.')
     if (!p.thread) {
+      if (m.kind !== 'send') throw Error('Open a running conversation first.')
+      const verified = context(c.directory, { ...p, checkout: checkout(p.folder) })
+      if (verified.path !== m.checkout || verified.project?.id !== project?.id)
+        throw Error('The checkout changed. Reconnect before submitting.')
       if (!project) throw Error('Add this folder to T3 first.')
       if (
         !c.directory
@@ -265,7 +278,12 @@ async function action(p: Pane, m: Action) {
       )
         throw Error('Choose an available provider and model.')
       p.thread = await c.launch(
-        { ...draft, modelSelection: m.selection, runtimeMode: m.runtime, interactionMode: m.interaction },
+        {
+          ...draft,
+          modelSelection: m.selection,
+          runtimeMode: m.runtime,
+          interactionMode: m.interaction,
+        },
         m.text,
       )
       if (panes.get(p.id) === p) attach(p)
@@ -302,6 +320,37 @@ async function action(p: Pane, m: Action) {
       await c.delegate(t, run, m.text, m.selection)
       break
     }
+    case 'diff': {
+      if (!c.timeline.turnCount) throw Error('No checkpoint is available yet.')
+      const diff = await c.diff(t.id, c.timeline.turnCount)
+      emit(p, { kind: 'diff', text: diff.slice(0, 1024 * 1024), truncated: diff.length > 1024 * 1024 })
+      break
+    }
+    case 'editQueued':
+    case 'interruptQueue':
+    case 'removeQueued': {
+      const run = c.timeline.queued.find((x) => x.id === m.item)
+      if (!run) throw Error('That message is no longer queued.')
+      if (m.kind === 'removeQueued') await c.cancelQueue(t.id, run.id)
+      else if (m.kind === 'editQueued') await c.editQueue(t.id, run.id, m.text)
+      else await c.startQueue(t.id, run.id)
+      break
+    }
+    case 'answer': {
+      const entry = c.timeline.pending.find((x) => x.request.id === m.request)
+      if (
+        !entry ||
+        entry.row?.type !== 'user_input_request' ||
+        !entry.row.questions?.length ||
+        t.pendingRuntimeRequest?.userOnly ||
+        entry.request.responseCapability.type === 'not_resumable'
+      )
+        throw Error('This request cannot be answered here.')
+      const answers = buildPendingUserInputAnswers(entry.row.questions, m.answers)
+      if (!answers) throw Error('Answer the required questions first.')
+      await c.answer(t.id, m.request, { answers })
+      break
+    }
     case 'approve': {
       const pending = c.timeline.pending.find((x) => x.request.id === m.request)
       const row = pending?.row
@@ -310,10 +359,10 @@ async function action(p: Pane, m: Action) {
         row?.type !== 'approval_request' ||
         t.pendingRuntimeRequest?.userOnly ||
         pending.request.responseCapability.type === 'not_resumable' ||
-        !['accept', 'decline', 'cancel'].includes(m.decision) ||
-        (m.decision === 'accept' && !row.prompt?.trim()) ||
-        (row.options?.length &&
-          !row.options.some((o) => o.decision === m.decision && o.scope !== 'project'))
+        (m.decision.startsWith('accept') && !row.prompt?.trim()) ||
+        (row.options === undefined
+          ? !['accept', 'decline', 'acceptForSession', 'cancel'].includes(m.decision)
+          : !row.options.some((o) => o.decision === m.decision && o.scope !== 'project'))
       )
         throw Error('Review this request in T3 Code.')
       await c.answer(t.id, m.request, { decision: m.decision })
@@ -330,7 +379,12 @@ async function route(m: Action) {
     clearTimeout(last?.timer)
     panes.delete(m.id)
     if (m.kind === 'open') {
-      const p = { id: m.id, folder: m.folder, thread: m.thread || undefined }
+      const p = {
+        id: m.id,
+        folder: m.folder,
+        checkout: checkout(m.folder),
+        thread: m.thread || undefined,
+      }
       panes.set(p.id, p)
       if (live) attach(p)
       else void connect()
@@ -338,7 +392,17 @@ async function route(m: Action) {
     return
   }
   if (!last) return
+  if (m.kind === 'startServer' && !live) {
+    try {
+      await startServer(localOptions(), last.folder)
+      await connect()
+    } catch (e) {
+      emit(last, { kind: 'offline', message: (e as Error).message, canStart: true })
+    }
+    return
+  }
   if (m.kind === 'retry') {
+    last.checkout = checkout(last.folder)
     if (live) attach(last)
     else void connect()
     return
@@ -361,7 +425,9 @@ async function route(m: Action) {
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
   try {
-    void route(JSON.parse(line))
+    void route(JSON.parse(line)).catch(() =>
+      offline(new Error('T3 adapter received an unexpected response. Reconnecting…')),
+    )
   } catch {
     /* ignore malformed input */
   }

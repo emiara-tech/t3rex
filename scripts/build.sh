@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+compiler=${EXACT_BIN:-"$PWD/.research/bin/exact"}
+if [[ ! -x "$compiler" ]]; then
+  echo 'Run scripts/setup-exact.sh first or set EXACT_BIN to the pinned compiler.' >&2
+  exit 1
+fi
+case $(uname -s)/$(uname -m) in
+  Darwin/arm64) platform=macos ;;
+  Linux/x86_64) platform=linux ;;
+  *) echo 'Supported build hosts are Apple silicon and x86-64 Linux.' >&2; exit 1 ;;
+esac
+args=(build "$platform" --json)
+if [[ "${PROFILE:-}" == release ]]; then
+  args+=(--release --version "$(node -p "require('./package.json').version.split('-')[0]")")
+fi
+mkdir -p dist
+report="$PWD/dist/exact-$platform.json"
+echo "Building the $platform host with Exact…"
+(cd desktop && "$compiler" check "$platform" && "$compiler" "${args[@]}" >"$report") || {
+  test ! -s "$report" || cat "$report" >&2
+  exit 1
+}
+bundle=$(node -e '
+  const {result,verdict}=require(process.argv[1])
+  if(verdict!=="pass"||!result?.bundle)throw Error("Exact did not produce a desktop bundle")
+  console.log(result.bundle)
+' "$report")
+scripts/stage.sh "$bundle"

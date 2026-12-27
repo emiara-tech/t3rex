@@ -1,0 +1,288 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { copyFile, cp, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, dirname, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { createConnection } from 'node:net'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { isolated, until } from './fixtures/connect.ts'
+
+const mac = process.platform === 'darwin'
+type Pane = {
+  id: string
+  kind: 'shell' | 'agent'
+  folder: string
+  started: boolean
+  draft: string
+  thread?: string
+}
+async function stopShell(id: string) {
+  const path = '/tmp/t3rex-exact-' + process.getuid!() + '/' + id
+  if (!existsSync(path)) return
+  await new Promise<void>((resolve) => {
+    const socket = createConnection(path)
+    socket.on('error', () => {})
+    socket.on('close', () => resolve())
+    socket.on('connect', () => socket.write('{"type":"stop"}\n'))
+    socket.resume()
+    socket.setTimeout(2000, () => socket.destroy())
+  })
+}
+
+test(
+  'native Exact host, production workspace, real PTYs and isolated T3',
+  { timeout: 140000 },
+  async (t) => {
+    if (!mac)
+      assert.equal(
+        process.env.T3REX_TEST_XVFB,
+        '1',
+        'Run on a private Xvfb display via scripts/test-desktop.sh',
+      )
+    const { t3, cwd, options, close } = await isolated()
+    let cleanup: () => Promise<void> = async () => {}
+    t.after(async () => {
+      try {
+        await cleanup()
+      } finally {
+        await close()
+      }
+    })
+    const root = dirname(cwd),
+      profile = join(root, 'workspace'),
+      records = join(root, 'observations.ndjson')
+    const name = mac ? 'T3RexExperimental.app' : 'T3RexExperimental'
+    const stage = join(root, name)
+    const binary = join(stage, mac ? 'Contents/MacOS/T3RexExperimental' : 'app')
+    const helpers = join(stage, mac ? 'Contents/Helpers' : 'bin')
+    const html = join(stage, mac ? 'Contents/Resources/Studio/workspace.html' : 'assets/workspace.html')
+    const wrapper = join(helpers, 't3rex-core')
+    await cp(resolve('dist', name), stage, { recursive: true, verbatimSymlinks: true })
+    await rename(wrapper, join(helpers, 'real-core'))
+    await copyFile('test/fixtures/observe.cjs', wrapper)
+    await chmod(wrapper, 0o700)
+    const code = await readFile('test/fixtures/in-window.js', 'utf8')
+    assert.ok(!code.includes('</script>'))
+    const hash = createHash('sha256').update(code).digest('base64')
+    const original = await readFile(html, 'utf8')
+    const htmlText = original
+      .replace('script-src ', "script-src 'sha256-" + hash + "' ")
+      .replace(/<\/body>\s*<\/html>\s*$/, () => '<script>' + code + '</script></body></html>')
+    assert.ok(htmlText.includes(code))
+    await writeFile(html, htmlText)
+    if (mac)
+      execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', stage], { stdio: 'pipe' })
+    const shell = join(root, 'fixture-shell')
+    const pipe = 'git diff | agent --split "Review this output"'
+    await writeFile(
+      shell,
+      [
+        '#!/bin/sh',
+        'export PS1="local $ "',
+        'printf "shell-ready\\n"',
+        mac ? 'if mkdir "$HOME/first" 2>/dev/null; then ' + pipe + '; fi' : '',
+        'exec /bin/bash --noprofile --norc -i',
+      ].join('\n') + '\n',
+      { mode: 0o700 },
+    )
+    await writeFile(join(cwd, 'example.txt'), 'piped-context\n')
+    await writeFile(
+      join(cwd, 'example.png'),
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    )
+    await writeFile(records, '')
+    const snapshots = process.env.T3REX_TEST_OUTPUT
+    if (snapshots) await mkdir(snapshots, { recursive: true })
+    const host = Object.fromEntries(
+      [
+        'PATH',
+        'LANG',
+        'LC_ALL',
+        'DISPLAY',
+        'XAUTHORITY',
+        'DBUS_SESSION_BUS_ADDRESS',
+        'GDK_BACKEND',
+        'XDG_RUNTIME_DIR',
+        'XDG_SESSION_TYPE',
+        'GSK_RENDERER',
+        'LIBGL_ALWAYS_SOFTWARE',
+        'GTK_A11Y',
+        'LD_LIBRARY_PATH',
+        'WEBKIT_EXEC_PATH',
+        'TMPDIR',
+      ].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
+    )
+    const app = spawn(binary, mac ? ['--exact-background', '--exact-appearance', 'dark'] : [], {
+      cwd: root,
+      env: {
+        ...host,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        SHELL: shell,
+        T3REX_HOME: profile,
+        T3REX_OPEN: cwd,
+        T3REX_CLI: options.cli,
+        T3CODE_HOME: options.home,
+        T3REX_OBSERVATIONS: records,
+        T3CODE_NO_ANALYTICS: '1',
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    let errors = ''
+    app.stderr.on('data', (data) => {
+      errors = (errors + String(data)).slice(-2000)
+    })
+    const panes = async (): Promise<Pane[]> => {
+      const path = join(profile, 'workspace.json')
+      return existsSync(path) ? Object.values(JSON.parse(await readFile(path, 'utf8')).panes) : []
+    }
+    cleanup = async () => {
+      if (app.exitCode === null && !app.signalCode) {
+        const exited = once(app, 'exit')
+        app.kill()
+        const timer = setTimeout(() => app.kill('SIGKILL'), 2000)
+        await exited
+        clearTimeout(timer)
+      }
+      for (const pane of await panes()) if (pane.kind === 'shell') await stopShell(pane.id)
+    }
+    const xdo = (...args: string[]) =>
+      execFileSync('xdotool', args, { encoding: 'utf8', timeout: 7500 }).trim()
+    let windowId = ''
+    const snap = async (label: string) => {
+      if (!snapshots || !windowId) return
+      execFileSync('import', ['-window', windowId, join(snapshots, label + '.png')], { timeout: 3500 })
+    }
+    type Rect = {
+      name: string
+      top: number
+      left: number
+      width: number
+      height: number
+      innerWidth: number
+      innerHeight: number
+    }
+    function at(r: Rect, x = r.width / 2) {
+      // Account for GTK client-side window decorations and the Exact status bar.
+      const border = (1340 - r.innerWidth) / 2
+      return [
+        'mousemove',
+        '--window',
+        windowId,
+        String(Math.round(border + r.left + x)),
+        String(Math.round(840 - r.innerHeight - 28 - border + r.top + r.height / 2)),
+      ]
+    }
+    const stageReached = async (name: string) => {
+      let point: Rect | undefined
+      try {
+        await until(
+          name,
+          async () => {
+            assert.equal(app.exitCode, null, 'Application exited unexpectedly')
+            const text = await readFile(records, 'utf8')
+            const entries = text
+              .split('\n')
+              .slice(0, -1)
+              .map((s) => JSON.parse(s))
+            const problem = entries.find((x) => x.name === 'failure')
+            if (problem) throw Error(JSON.stringify(problem))
+            point = entries.find((x) => x.name === name)
+            return !!point
+          },
+          24000,
+        )
+        t.diagnostic('Passed ' + name)
+        return point!
+      } catch (e) {
+        await snap('failure')
+        t.diagnostic((await readFile(records, 'utf8')).slice(-1700))
+        t.diagnostic(errors)
+        throw e
+      }
+    }
+    if (!mac) {
+      windowId = xdo(
+        'search',
+        '--sync',
+        '--onlyvisible',
+        '--all',
+        '--pid',
+        String(app.pid),
+        '--name',
+        'T3Rex',
+      ).split('\n')[0]
+      xdo('windowfocus', windowId, 'windowsize', windowId, '1340', '840')
+    }
+    await stageReached('terminal')
+    if (!mac) {
+      xdo('type', '--delay', '5', pipe)
+      xdo('key', 'Return')
+    }
+    await stageReached('draft')
+    assert.equal(t3.directory.threads.size, 0, 'Shell must leave the draft unsent')
+    if (!mac) {
+      await delay(350)
+      await snap('draft')
+      xdo('key', 'ctrl+shift+p')
+    }
+    await stageReached('palette')
+    if (!mac) xdo('key', 'Escape', 'ctrl+b', 'z')
+    await stageReached('zoom')
+    if (!mac) xdo('key', 'ctrl+b', 'z')
+    await stageReached('ready')
+    if (!mac) {
+      xdo('key', 'Return')
+      const drag = await stageReached('drag')
+      xdo(
+        ...at(drag, 1),
+        'mousedown',
+        '1',
+        ...at(drag),
+        'sleep',
+        '0.04',
+        ...at(drag, drag.width - 1),
+        'mouseup',
+        '1',
+      )
+    }
+    await stageReached('stream')
+    if (!mac) xdo('key', 'ctrl+b', 's')
+    await stageReached('selection')
+    await snap('answer')
+    if (!mac) {
+      xdo('key', 'ctrl+c')
+      await until(
+        'clipboard after pane swap',
+        () =>
+          execFileSync('xclip', ['-selection', 'clipboard', '-o'], {
+            encoding: 'utf8',
+            timeout: 2000,
+          }) === 'Both clients',
+      )
+      xdo('mousemove', '--window', windowId, '130', '717', 'click', '1')
+    }
+    const approval = await stageReached('approval')
+    await snap('approval')
+    if (!mac) xdo(...at(approval), 'click', '1')
+    await stageReached('checkout')
+    await stageReached('done')
+    const list = await panes()
+    assert.equal(list.filter((p) => p.kind === 'shell' && p.started).length, 2)
+    assert.ok(
+      list.every((p) => p.folder === cwd),
+      'Shell and agent must use the same checkout',
+    )
+    const agent = list.find((p) => p.kind === 'agent')!
+    assert.equal(agent.draft, 'Saved, unsent ✓')
+    assert.ok(agent.thread && t3.directory.threads.has(agent.thread))
+    assert.equal(t3.directory.threads.size, 1)
+  },
+)

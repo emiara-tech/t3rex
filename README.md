@@ -1,22 +1,72 @@
-# T3Rex · Expo Exact experiment
+# T3Rex · Expo Exact
 
-A desktop workspace for macOS and Linux where a pane can hold either an interactive terminal or a graphical T3 Code conversation. This branch is under active development. It is unofficial and independent of Expo, T3 Tools and Rex.
+**Experimental desktop software for Apple silicon and x86-64 Linux.** Unofficial and independent of Expo, T3 Tools and Rex. The [v0.2 Mac prototype](https://github.com/emiara-tech/t3rex/tree/957d64cc3f84f752ef6ce2c4a4fe0b9ca442bdc5) stays available separately.
 
-**Development checkpoint.** The Rust workspace model, private state store, Exact window and native widget interfaces are in place. The new window still needs its complete runtime and bundled assets. For the working v0.2 Mac prototype use [main at 957d64c](https://github.com/emiara-tech/t3rex/tree/957d64cc3f84f752ef6ce2c4a4fe0b9ca442bdc5). The [prototype guide](docs/Prototype.md) describes that version.
+Put a shell and a graphical agent in the same split tree. Move either one into a tab or another split while it runs. T3Rex owns the layout, terminals and unsent drafts. Your local T3 Code server owns the conversations, providers and permission decisions. Rex is optional.
 
-## Development
+## From a shell to a conversation
 
-Use Rust 1.100.1, Bun, Git, Node 22.18 or later, rsync, and either Xcode on Apple silicon or GTK 4.14 and WebKitGTK 6 development libraries on x86-64 Linux. The setup script builds Exact from the revision in [versions.env](upstream/versions.env) into an ignored, project-local directory.
+Open a project folder and run this in the **T3Rex terminal**.
 
 ```sh
-npm ci
-cargo test --locked
-npm run typecheck
-npm test
-scripts/setup-exact.sh
-(cd desktop && ../.research/bin/exact check linux && ../.research/bin/exact check macos)
+git diff | agent --split "Review these changes"
+git status --short | agent --here
 ```
 
-The server integration tests require a compatible local T3 CLI. They create an isolated home and a deterministic ACP provider. See the [progress log](docs/Progress.md) for platform results and remaining work.
+A draft opens beside your shell. The second command appends to the only agent in the tab if its checkout matches. Otherwise it opens a new split. Review the text, folder, model and permissions before pressing **Send**. Piping never submits a message. Use `--below` for a vertical split or `--tab` for a new tab. A draft can hold up to 512 KiB of UTF-8 text.
 
-MIT licensed. See [Expo Exact](docs/Exact-LICENSE.txt), [T3 Code](docs/T3-LICENSE.txt) and the [Words license](vendor/words/LICENSE.md) and [notices](vendor/words/NOTICE.md).
+Select terminal text and press **Ctrl+B**, then **A**, to add the selection to a draft. In a conversation, **Shell** opens a terminal in the thread's checkout. **History** resumes another conversation without replacing the current draft.
+
+Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry integration. T3Rex reads available models and options from that server. An agent pane can connect to a running local server or start one with your confirmation. A new project needs explicit registration. An ordinary shell works without T3.
+
+## Build from source
+
+Use Git, Rust via rustup (the checkout pins the toolchain), Node 24 LTS or 26, pnpm, and rsync. Keep the project-local `.research` directory while building. Exact's native builds use its source tree. The first build compiles several hundred crates.
+
+- **macOS 14+ on Apple silicon** needs Xcode with its macOS SDK selected. The development app is ad hoc signed.
+- **Linux x86-64** needs GTK 4.14 or newer, WebKitGTK 6.0 and a C toolchain. On Ubuntu 24.04 use `build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev rsync`. Use `xdg-utils` to open links and folders.
+- **Agent panes** need Node on PATH and a compatible T3 CLI. Set `T3REX_CLI` to its absolute path when needed. The reference integration uses T3 0.1.18 and orchestration protocol 2.
+
+```sh
+pnpm install --frozen-lockfile
+scripts/setup-exact.sh
+pnpm build
+```
+
+Launch the result for your platform. Omit `T3REX_OPEN` to restore the last workspace.
+
+```sh
+# Linux
+T3REX_OPEN="$PWD" dist/T3RexExperimental/app
+
+# macOS
+T3REX_OPEN="$PWD" dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
+```
+
+## Working in a session
+
+Drag a divider to resize. Double-click it to balance the split. Drag a pane's title to another pane's edge to move it, or to the center to swap. The pane menu and **Commands** expose the same operations.
+
+| Action | After Ctrl+B |
+| --- | --- |
+| Shell or agent tab | E or T |
+| Agent split or selected text to draft | A |
+| Shell right or below | Shift+minus or minus |
+| Focus left, down, up, right | H, J, K, L |
+| Resize | Shift with H, J, K, L |
+| Zoom and restore | Z |
+| Swap sides or rotate | S or O |
+| Lift to a tab or join the previous tab | M or G |
+| Previous or next tab | B or N |
+| Close or reopen pane | X or U |
+| Sessions, command palette or help | W, P or ? |
+| Repeat until Escape | R |
+| Send Ctrl+B to the shell | Ctrl+B |
+
+**Closing a pane keeps it recoverable.** Shells continue running after closing the window or a pane. Use **Closed panes** to reopen one or explicitly end a shell. A restart of the machine ends running processes. Drafts and workspace metadata are private local files, stored in plaintext. Use `T3REX_HOME` with an absolute, private directory to isolate experiments.
+
+## Verify and contribute
+
+Run the [test guide](docs/Trial.md) before relying on a checkout. See the [architecture and update procedure](docs/Architecture.md), [platform results and limitations](docs/Progress.md) and [upstream pins](upstream/versions.env).
+
+Original code is [MIT licensed](LICENSE). Third-party notices include [Exact](docs/Exact-LICENSE.txt), [T3 Code](docs/T3-LICENSE.txt), and the [Words license](vendor/words/LICENSE.md) and [notices](vendor/words/NOTICE.md).

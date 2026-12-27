@@ -1,0 +1,261 @@
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
+import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes'
+
+function node(tag, name, text) {
+  const el = document.createElement(tag)
+  el.className = name
+  if (text) el.textContent = text
+  return el
+}
+
+const theme = {
+  background: '#12151b',
+  foreground: '#dce4ef',
+  cursor: '#9aebcf',
+  cursorAccent: '#122120',
+  selectionBackground: '#416071',
+  selectionInactiveBackground: '#3b4758',
+  black: '#292d38',
+  red: '#ff9297',
+  green: '#8de1b8',
+  yellow: '#ebc385',
+  blue: '#90baff',
+  magenta: '#ccb0ff',
+  cyan: '#86d8ec',
+  white: '#dce4ef',
+  brightBlack: '#7d899e',
+  brightRed: '#ffacb4',
+  brightGreen: '#b2f3d4',
+  brightYellow: '#ffdfab',
+  brightBlue: '#b4ceff',
+  brightMagenta: '#e0c7ff',
+  brightCyan: '#b4f4ff',
+  brightWhite: '#fbfcff',
+}
+
+export function createTerminal(host, id, api) {
+  const term = new Terminal({
+    allowProposedApi: true,
+    allowTransparency: false,
+    screenReaderMode: false,
+    fontFamily: '"SF Mono", Menlo, "JetBrains Mono", "DejaVu Sans Mono", monospace',
+    fontSize: 14,
+    lineHeight: 1.21,
+    letterSpacing: 0,
+    cursorBlink: true,
+    cursorStyle: 'block',
+    cursorInactiveStyle: 'outline',
+    scrollback: 30000,
+    fastScrollModifier: 'alt',
+    smoothScrollDuration: 0,
+    macOptionIsMeta: false,
+    theme,
+    windowsMode: false,
+    scrollOnUserInput: true,
+    scrollOnEraseInDisplay: true,
+    linkHandler: {
+      activate(event, uri) {
+        event.preventDefault()
+        if (event.isTrusted && /^https?:\/\//i.test(uri)) api.browse(uri)
+      },
+    },
+  })
+  host.classList.add('shell')
+  const surface = node('div', 'terminal')
+  const fit = new FitAddon(),
+    search = new SearchAddon()
+  term.loadAddon(fit)
+  term.loadAddon(search)
+  term.loadAddon(new UnicodeGraphemesAddon())
+  // An application in a PTY must not set/read the OS clipboard or resize the app.
+  term.parser.registerOscHandler(52, () => true)
+  term.parser.registerOscHandler(1337, () => true)
+  const bar = node('div', 'term-find')
+  const query = node('input', 'query')
+  query.type = 'search'
+  query.placeholder = 'Find in terminal'
+  query.setAttribute('aria-label', query.placeholder)
+  const closeFind = () => {
+    bar.hidden = true
+    search.clearDecorations()
+    term.focus()
+  }
+  const find = (up = false) => {
+    if (!query.value) {
+      search.clearDecorations()
+      return
+    }
+    const style = {
+      decorations: {
+        matchBackground: '#514b3d',
+        matchBorder: '#76694d',
+        matchOverviewRuler: '#998351',
+        activeMatchBackground: '#83672f',
+        activeMatchBorder: '#f6cd87',
+        activeMatchColorOverviewRuler: '#f6cd87',
+      },
+    }
+    if (up) search.findPrevious(query.value, style)
+    else search.findNext(query.value, style)
+  }
+  bar.append(
+    query,
+    api.button('up', 'Previous match', () => find(true)),
+    api.button('down', 'Next match', () => find()),
+    api.button('close', 'Close search', closeFind),
+  )
+  query.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      find(e.shiftKey)
+    } else if (e.key === 'Escape') closeFind()
+  }
+  query.oninput = () => find()
+  bar.hidden = true
+  const stopped = node('div', 'stopped')
+  const reason = node('span', '')
+  const restart = node('button', 'primary', 'New shell')
+  stopped.append(reason, restart)
+  stopped.hidden = true
+  host.append(surface, bar, stopped)
+  let disposed = false,
+    mounted = false,
+    live = false,
+    width = 0,
+    height = 0,
+    opening = false
+  let pending = 0,
+    flushing = [],
+    replaying = true
+  const post = (data) => api.send({ ...data, id })
+  const size = () => ({ cols: term.cols, rows: term.rows })
+  term.onData((text) => {
+    if (live && !replaying) post({ op: 'input', text })
+  })
+  term.onBinary((text) => {
+    if (live && !replaying) post({ op: 'input', text })
+  })
+  term.onTitleChange((title) => api.title(title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 140)))
+  term.onBell(() => api.bell())
+  term.onSelectionChange(() => api.selected(term.hasSelection()))
+  term.attachCustomKeyEventHandler((event) => !event.defaultPrevented && !api.reserved(event))
+  term.onResize(({ cols, rows }) => {
+    if (mounted && live) post({ op: 'size', size: { cols, rows } })
+  })
+  function layout() {
+    if (disposed || host.clientWidth < 6 || host.clientHeight < 6 || !host.getClientRects().length)
+      return
+    if (!opening) {
+      opening = true
+      term.open(surface)
+    }
+    if (width !== surface.clientWidth || height !== surface.clientHeight) {
+      width = surface.clientWidth
+      height = surface.clientHeight
+      fit.fit()
+    }
+    if (!mounted) {
+      mounted = true
+      post({ op: 'mount', size: size() })
+    }
+  }
+  restart.onclick = () => {
+    stopped.hidden = true
+    live = false
+    replaying = true
+    post({ op: 'mount', size: size(), restart: true })
+    term.focus()
+  }
+  const observer = new ResizeObserver(layout)
+  observer.observe(surface)
+  function receive(event) {
+    switch (event.type) {
+      case 'attached':
+      case 'reset':
+        live = false
+        replaying = true
+        stopped.hidden = true
+        term.reset()
+        api.status('Restoring')
+        break
+      case 'output': {
+        const decoded = atob(event.data)
+        const data = Uint8Array.from(decoded, (c) => c.charCodeAt(0))
+        pending += data.byteLength
+        term.write(data, () => {
+          pending -= data.byteLength
+          if (pending < 128 * 1024) {
+            for (const fn of flushing) fn()
+            flushing = []
+          }
+        })
+        break
+      }
+      case 'live':
+        term.write('', () => {
+          if (disposed) return
+          live = true
+          replaying = false
+          post({ op: 'size', size: size() })
+          api.status('Running')
+        })
+        break
+      case 'exit':
+        live = false
+        replaying = true
+        reason.textContent = event.status === 'Success' ? 'Shell exited' : event.status
+        restart.textContent = event.status.startsWith('Connection lost') ? 'Reattach' : 'New shell'
+        stopped.hidden = false
+        api.status('Exited')
+        break
+    }
+  }
+  return {
+    term,
+    layout,
+    receive,
+    get live() {
+      return live
+    },
+    get selection() {
+      return term.getSelection()
+    },
+    get pending() {
+      return pending
+    },
+    wait() {
+      return pending < 512 * 1024 ? null : new Promise((resolve) => flushing.push(resolve))
+    },
+    paste(text) {
+      if (live) {
+        term.focus()
+        term.paste(text)
+      }
+    },
+    focus() {
+      layout()
+      term.focus()
+    },
+    find() {
+      bar.hidden = false
+      query.focus()
+      query.select()
+    },
+    clear() {
+      term.clear()
+    },
+    reconnect() {
+      mounted = false
+      live = false
+      layout()
+    },
+    dispose() {
+      disposed = true
+      observer.disconnect()
+      for (const fn of flushing) fn()
+      term.dispose()
+    },
+  }
+}

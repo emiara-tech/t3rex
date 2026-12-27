@@ -1,7 +1,6 @@
 import { init, renderToHtml } from '../vendor/words/dist/core.js'
 import wasm from '../vendor/words/dist/words.wasm'
-import { splitMarkdownBlocks } from '../vendor/t3/markdownStreamBlocks.ts'
-import { githubHeadingSlug } from '../vendor/t3/markdownFragments.ts'
+import { splitMarkdownBlocks, githubHeadingSlug } from '../vendor/t3/markdownStreamBlocks.ts'
 import { extractFenceLanguage, extractFenceTitle, highlighterLanguageOf } from '../vendor/t3/fence.ts'
 import purify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
@@ -31,10 +30,7 @@ const safe = {
   ALLOW_DATA_ATTR: false,
   RETURN_DOM_FRAGMENT: true,
 }
-function send(data) {
-  window.webkit.messageHandlers.agent.postMessage(data)
-}
-function block(source, user) {
+function block(source, user, send) {
   const el = document.createElement('div')
   try {
     if (!ready) {
@@ -53,15 +49,24 @@ function block(source, user) {
   }
   for (const img of el.querySelectorAll('img')) {
     const path = img.getAttribute('src') || ''
-    if (!path || path.includes('://') || path.startsWith('//')) {
+    img.removeAttribute('src')
+    if (!path || /^[a-z][\w+.-]*:/i.test(path) || path.startsWith('//')) {
       const a = document.createElement('a')
       a.textContent = img.alt || 'Image'
       if (/^https?:\/\//i.test(path)) a.href = path
       img.replaceWith(a)
       continue
     }
-    img.src = 't3rex-image://local/image?path=' + encodeURIComponent(path)
-    img.title = 'Reveal in Finder'
+    img.alt ||= 'Local image'
+    img.title = 'Show in folder'
+    send({
+      kind: 'image',
+      path,
+      done: (url) => {
+        if (url) img.src = url
+        else img.title = 'This image is unavailable or outside the checkout.'
+      },
+    })
     img.onclick = (e) => {
       if (e.isTrusted) send({ kind: 'reveal', path })
     }
@@ -72,9 +77,25 @@ function block(source, user) {
   }
   for (const link of el.querySelectorAll('a')) {
     const target = link.getAttribute('href') || ''
-    if (/^https?:\/\//i.test(target)) continue
     link.removeAttribute('href')
-    if (!target || target.startsWith('//')) continue
+    if (/^https?:\/\//i.test(target)) {
+      let destination
+      try {
+        destination = new URL(target)
+      } catch {
+        continue
+      }
+      if (destination.username || destination.password) continue
+      link.href = destination.href
+      link.title = destination.href
+      link.rel = 'noopener noreferrer'
+      link.onclick = (e) => {
+        e.preventDefault()
+        if (e.isTrusted) send({ kind: 'browse', url: destination.href })
+      }
+      continue
+    }
+    if (!target || target.startsWith('//') || /^[a-z][\w+.-]*:/i.test(target)) continue
     link.className = 'local'
     if (target.startsWith('#')) {
       link.onclick = () =>
@@ -82,7 +103,7 @@ function block(source, user) {
           .find((h) => githubHeadingSlug(h.innerText) === target.slice(1))
           ?.scrollIntoView()
     } else {
-      link.title = 'Reveal in Finder · ' + target
+      link.title = 'Show in folder · ' + target
       link.onclick = (e) => {
         if (e.isTrusted) send({ kind: 'reveal', path: target })
       }
@@ -113,14 +134,15 @@ function block(source, user) {
   return el
 }
 // Keep finished elements in place during streaming, including selections and code scroll positions.
-export function markdown(text, user = false, previous) {
+export function markdown(text, user = false, previous, send, selected) {
   const out = previous || document.createElement('article')
   out.className = user ? 'user' : 'answer'
   const blocks = splitMarkdownBlocks(text) || [text]
   for (const [index, source] of blocks.entries()) {
     const existing = out.children[index]
     if (existing?.source === source) continue
-    const next = block(source, user)
+    if (existing && selected?.intersectsNode(existing)) continue
+    const next = block(source, user, send)
     next.source = source
     if (!existing) {
       out.append(next)
@@ -128,6 +150,26 @@ export function markdown(text, user = false, previous) {
     }
     // A list can extend the previous parser block. Keep identical rendered nodes in
     // place even when the block boundaries change under the reader's selection.
+    const a = existing.lastChild,
+      b = next.lastChild
+    // Apple and GTK WebKit preserve selection offsets for Text.appendData.
+    if (
+      a &&
+      b &&
+      existing.childNodes.length === next.childNodes.length &&
+      [...existing.childNodes].slice(0, -1).every((n, i) => n.isEqualNode(next.childNodes[i])) &&
+      a.nodeName === 'P' &&
+      b.nodeName === 'P' &&
+      a.childNodes.length === 1 &&
+      b.childNodes.length === 1 &&
+      a.firstChild.nodeType === Node.TEXT_NODE &&
+      b.firstChild.nodeType === Node.TEXT_NODE &&
+      b.textContent.startsWith(a.textContent)
+    ) {
+      a.firstChild.appendData(b.textContent.slice(a.textContent.length))
+      existing.source = source
+      continue
+    }
     let keep = 0
     while (existing.childNodes[keep]?.isEqualNode(next.childNodes[keep] ?? null)) keep++
     while (existing.childNodes.length > keep) existing.lastChild.remove()
@@ -135,6 +177,7 @@ export function markdown(text, user = false, previous) {
     existing.className = next.className
     existing.source = source
   }
-  while (out.children.length > blocks.length) out.lastElementChild.remove()
+  while (out.children.length > blocks.length && !selected?.intersectsNode(out.lastElementChild))
+    out.lastElementChild.remove()
   return out
 }

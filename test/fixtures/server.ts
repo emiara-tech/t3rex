@@ -7,6 +7,17 @@ import { execFileSync, spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { localOptions, runtime } from '../../src/t3/connection.ts'
 
+// A release can run in the foreground or put the server behind a version
+// launcher. Require our private process group as well as the fixture home.
+function ours(pid: number, leader: number) {
+  if (pid === leader) return true
+  const group = execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(pid)], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  return Number(group.trim()) === leader
+}
+
 export async function fixture() {
   const root = await realpath(await mkdtemp(join(tmpdir(), 't3rex-test-')))
   const home = join(root, '.t3')
@@ -62,6 +73,7 @@ export async function fixture() {
       LANG: 'en_US.UTF-8',
       TMPDIR: tmpdir(),
     },
+    detached: true,
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   let stderr = ''
@@ -74,18 +86,24 @@ export async function fixture() {
   })
   const cleanup = async () => {
     if (child.pid && child.exitCode === null && !child.signalCode) {
-      child.kill('SIGTERM')
-      const timer = setTimeout(() => child.kill('SIGKILL'), 6000)
+      const leader = child.pid
+      const signal = (sig: NodeJS.Signals) => {
+        try {
+          process.kill(-leader, sig)
+        } catch {}
+      }
+      signal('SIGTERM')
+      const timer = setTimeout(() => signal('SIGKILL'), 6000)
       await once(child, 'exit')
       clearTimeout(timer)
     }
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < 480; i++) {
     if (error || child.exitCode !== null || child.signalCode) break
     try {
       const server = await runtime(options)
-      if (server.pid === child.pid) return { cwd, options, instanceId, cleanup, server }
+      if (child.pid && ours(server.pid, child.pid)) return { cwd, options, instanceId, cleanup, server }
     } catch {}
     await delay(125)
   }
