@@ -2,6 +2,14 @@ name: Desktop
 on:
   push:
     branches: [expo-exact]
+    paths-ignore:
+      - 'README.md'
+      - 'docs/*.md'
+      - 'upstream/*.md'
+      - 'upstream/*.patch'
+      - 'upstream/*.sh'
+      - 'upstream/repro/**'
+      - '.github/workflows/exact-provider.yml'
   pull_request:
     branches: [expo-exact]
   workflow_dispatch:

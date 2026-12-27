@@ -96,6 +96,6 @@ The **SSH** badge identifies the host. The whole window belongs to it, including
 
 ## Verify and contribute
 
-Run the [test guide](docs/Trial.md) before relying on a checkout. See the [architecture and update procedure](docs/Architecture.md), [platform results and limitations](docs/Progress.md) and [upstream pins](upstream/versions.env).
+Run the [test guide](docs/Trial.md) before relying on a checkout. See the [architecture and update procedure](docs/Architecture.md), [platform results and limitations](docs/Progress.md), [upstream pins](upstream/versions.env) and [Exact reproductions and contribution log](upstream/README.md).
 
 Original code is [MIT licensed](LICENSE). Third-party notices include [Exact](docs/Exact-LICENSE.txt), [T3 Code](docs/T3-LICENSE.txt), and the [Words license](vendor/words/LICENSE.md) and [notices](vendor/words/NOTICE.md).

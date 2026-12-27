@@ -1,0 +1,32 @@
+name: Exact Linux provider experiment
+on:
+  push:
+    branches: [expo-exact]
+    paths:
+      - 'upstream/*.patch'
+      - 'upstream/*.sh'
+      - 'upstream/versions.env'
+      - 'upstream/repro/**'
+      - 'scripts/linux-sdk.sh'
+      - '.github/workflows/exact-provider.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provider:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare GTK, package tools and the private display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config rsync patch jq \
+            libgtk-4-dev dbus-x11 xvfb xdotool xauth xclip fonts-dejavu-core shellcheck
+          shellcheck -x upstream/*.sh
+      - name: Verify host restrictions, local linking, package architecture and GTK input
+        run: upstream/check-linux.sh
