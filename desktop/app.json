@@ -1,0 +1,17 @@
+{
+  "name": "T3Rex Experimental",
+  "short_name": "T3Rex",
+  "id": "tech.emiara.t3rex.exact",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#181b21",
+  "background_color": "#101217",
+  "packages": ["local/studio"],
+  "app": { "name": "T3Rex Experimental", "id": "tech.emiara.t3rex.exact" },
+  "host": {
+    "macos": {
+      "minimumOS": "14.0",
+      "window": { "width": 1240, "height": 800, "minWidth": 680, "minHeight": 460 }
+    }
+  }
+}

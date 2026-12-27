@@ -1,0 +1,30 @@
+use studio-view from "local/studio"
+
+component App:
+  state project = "Workspace"
+  state detail = "Opening workspace…"
+  state keyboard = "Ctrl B  ·  Prefix"
+  action named(value: string):
+    project = value
+  action changed(value: string):
+    detail = value
+  action keys(value: string):
+    keyboard = value
+  action run(name: string):
+    studio-view.invoke(target="workspace", name=name)
+  view:
+    column width="100%" height="100%" background-color="studio.base":
+      row width="100%" box-sizing="border-box" height=46 align-items="center" gap=6 padding-left=12 padding-right=12 background-color="studio.bar":
+        button project press=run("sessions") testId="sessions" appearance="none" font-size=13 font-weight=600 height=30 color="studio.label" background-color="studio.panel" border-radius=7 padding-left=12 padding-right=12
+        button "Open…" press=run("open") testId="open" appearance="none" font-size=12 height=30 color="studio.muted" padding-left=10 padding-right=10
+        box flex=1
+        button "+ Shell" press=run("shell") testId="shell" appearance="none" font-size=12 font-weight=600 height=30 color="studio.text" background-color="studio.panel" border-radius=7 padding-left=12 padding-right=12
+        button "+ Agent" press=run("agent") testId="agent" appearance="none" font-size=12 font-weight=600 height=30 color="studio.accent" background-color="studio.button" border-radius=7 padding-left=12 padding-right=12
+        button "Split" press=run("split") testId="split" appearance="none" font-size=12 height=30 color="studio.text" padding-left=10 padding-right=10
+        button "Commands" press=run("palette") testId="palette" appearance="none" font-size=12 height=30 color="studio.text" padding-left=10 padding-right=10
+      studio-view id="workspace" testId="workspace" session=named status=changed mode=keys width="100%" flex=1 min-height=0
+      row width="100%" box-sizing="border-box" height=28 align-items="center" gap=8 padding-left=12 padding-right=12 background-color="studio.bar":
+        text detail testId="status" flex=1 font-size=11 color="studio.status"
+        button keyboard press=run("keys") testId="keys" appearance="none" height=26 font-size=11 color="studio.key"
+        button "History" press=run("history") testId="history" appearance="none" height=26 font-size=11 color="studio.secondary"
+        button "Zoom" press=run("zoom") testId="zoom" appearance="none" height=26 font-size=11 color="studio.secondary"

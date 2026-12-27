@@ -1,0 +1,3 @@
+module:
+  view demo-field:
+    event submitted(value: string)

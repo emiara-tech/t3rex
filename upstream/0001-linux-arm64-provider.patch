@@ -1,0 +1,119 @@
+diff --git a/cli/src/ops/linux/tests.rs b/cli/src/ops/linux/tests.rs
+index 3de8bfb..096aa2c 100644
+--- a/cli/src/ops/linux/tests.rs
++++ b/cli/src/ops/linux/tests.rs
+@@ -1426,3 +1426,17 @@ fn seeded_the_debian_package_has_the_rust_providers() {
+         "{list}"
+     );
+ }
++
++#[test]
++fn arm_build_only_links_local_gtk_providers() {
++    use super::{debian_architecture, local_arm_build, Target};
++    use exact_linux_api::Provider::{Plain, Providers};
++
++    let arm = Target::LinuxArm64;
++    assert!(local_arm_build(arm, Providers, false));
++    assert!(!local_arm_build(arm, Providers, true));
++    assert!(!local_arm_build(arm, Plain, false));
++    assert!(!local_arm_build(Target::MacArm64, Providers, false));
++    assert_eq!(debian_architecture(arm.tag()), "arm64");
++    assert_eq!(debian_architecture(Target::LinuxX64.tag()), "amd64");
++}
+diff --git a/cli/src/ops/linux.rs b/cli/src/ops/linux.rs
+index e1e3b90..44f00d6 100644
+--- a/cli/src/ops/linux.rs
++++ b/cli/src/ops/linux.rs
+@@ -30,6 +30,20 @@ fn platform() -> Result<(), String> {
+     Ok(())
+ }
+ 
++// An app that compiles its own GTK presenter needs no prebuilt x86-64 runner.
++// Signed updates and prebuilt presenters keep their existing platform policy.
++fn local_arm_build(host: Target, provider: api::Provider, updates: bool) -> bool {
++    host == Target::LinuxArm64 && provider == api::Provider::Providers && !updates
++}
++
++fn debian_architecture(host: &str) -> &'static str {
++    if host == Target::LinuxArm64.tag() {
++        "arm64"
++    } else {
++        "amd64"
++    }
++}
++
+ /// Find a presenter, with the optional parts that the app needs.
+ pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, String> {
+     let (path, answer) = stage::installed(provider.runner());
+@@ -679,8 +693,9 @@ fn debian(
+     } else {
+         Default::default()
+     };
++    let arch = debian_architecture(TARGET);
+     let recommended = recommends(&app.images, plan);
+-    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
++    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: {arch}\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
+     let handler = if routed {
+         let services = root.join("usr/share/dbus-1/services");
+         fs::create_dir_all(&services)?;
+@@ -700,7 +715,7 @@ fn debian(
+     }
+     #[cfg(unix)]
+     share(root, &[lib.join("app"), control.join("postinst")])?;
+-    let dest = dir.join(format!("{id}_{version}_amd64.deb"));
++    let dest = dir.join(format!("{id}_{version}_{arch}.deb"));
+     let result = Command::new("dpkg-deb")
+         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
+         .arg(root)
+@@ -853,7 +868,6 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
+         return Err("use --release --version with a dotted numeric Debian version".into());
+     }
+     let build_number = r.string("build-number");
+-    platform()?;
+     let (mut app, plan, mut extras) = compile(
+         &r.cwd,
+         false,
+@@ -874,6 +888,11 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
+         return Err("set a unique app id in app.json before making a Debian package".into());
+     }
+     let provider = app.provider(&plan);
++    let host = Target::parse(TARGET).map_err(|e| e.reason)?;
++    let local_arm = local_arm_build(host, provider, updates.is_some());
++    if !local_arm {
++        platform()?;
++    }
+     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
+     let mut depends = debian_dependencies(&app, &plan, camera);
+     if updates.is_some() && !depends.contains("ca-certificates") {
+@@ -936,7 +955,11 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
+         None
+     };
+     if r.flag("plan") {
+-        let text = notice.unwrap_or("Linux x86-64 plan admitted");
++        let text = notice.unwrap_or(if local_arm {
++            "Linux arm64 local GTK build admitted"
++        } else {
++            "Linux x86-64 plan admitted"
++        });
+         return Ok(Outcome::new(result, text));
+     }
+     let output = r.string("out").unwrap_or("target/exact-linux/build");
+diff --git a/host/linux/api/src/presenter.rs b/host/linux/api/src/presenter.rs
+index d6da81f..d8553b0 100644
+--- a/host/linux/api/src/presenter.rs
++++ b/host/linux/api/src/presenter.rs
+@@ -438,8 +438,13 @@ impl Provider {
+             Self::ReadsCommands => "reads-commands-v5",
+             Self::SendsCommands => "sends-commands-v5",
+         };
++        let arch = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
++            "aarch64"
++        } else {
++            "x86_64"
++        };
+         format!(
+-            "linux-x86_64/gtk4-v20/{}/{:016x}/{:016x}/{flavor}",
++            "linux-{arch}/gtk4-v20/{}/{:016x}/{:016x}/{flavor}",
+             env!("CARGO_PKG_VERSION"),
+             exact_plan::FORMAT_DIGEST,
+             exact_schema::SCHEMA_DIGEST
