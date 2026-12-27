@@ -157,6 +157,12 @@ async function processMessage({ method, id, params = {}, result }) {
             chunk(
               '## Integration check\n\n**Both clients** can see the same thread.\n\n| Client | State |\n| --- | --- |\n| Shell | Ready |\n| T3 Code | Connected |\n\n```ts title=connection.ts\nconst connected = true;\n```\n\n',
             )
+            await delay(140, null, { signal })
+            chunk(
+              '### Observations\n\n' +
+                Array.from({ length: 16 }, (_, i) => '- Update ' + (i + 1)).join('\n') +
+                '\n\n',
+            )
             // Keep the turn open until the test has observed both the native
             // selection and the move. This also works on slow CI renderers.
             const deadline = Date.now() + 30_000

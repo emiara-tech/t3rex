@@ -533,7 +533,9 @@ export function createAgent(host, initial, post, dialogs, remote) {
       const range = new Range()
       range.setStart(selected.startContainer, selected.startOffset)
       range.setEnd(selected.endContainer, selected.endOffset)
-      return range
+      // WebKit also reports a non-collapsed range around a focused textarea,
+      // even for an empty caret. It must not pause a growing reply.
+      return range.intersectsNode($('rows')) ? range : null
     }
     // Earlier WebKit versions expose only the boundary around the host.
     if (

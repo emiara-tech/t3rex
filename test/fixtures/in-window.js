@@ -230,6 +230,14 @@
     report('ready')
     if (mac) find('#send').click()
     await until('first content', () => find('article.answer strong')?.textContent === 'Both clients')
+    await until('long update', () => find('article.answer')?.textContent.includes('Update 16'))
+    const log = find('#scroll')
+    await until(
+      'follow reply with the composer focused',
+      () =>
+        log.scrollHeight > log.clientHeight && log.scrollHeight - log.clientHeight - log.scrollTop < 3,
+    )
+    report('following')
     if (!find('article.user .patch code')?.textContent.includes('\n+piped-context'))
       throw Error('Piped patch lost its original formatting')
     if (!mac && !find('article.user .patch + div')?.textContent.includes('Selected λ漢字 🌱'))

@@ -398,6 +398,7 @@ test(
     await stageReached('ready')
     if (!mac) {
       xdo('key', 'Return')
+      await stageReached('following')
       const drag = await stageReached('drag')
       xdo(
         ...at(drag, 1),
