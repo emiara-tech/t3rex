@@ -72,6 +72,8 @@ On x86-64 Linux, `pnpm run package:arch` converts the verified portable archive 
 
 Drag a divider to resize. Double-click it to balance the split. Drag a pane's title to another pane's edge to move it, or to the center to swap. The pane menu and **Commands** expose the same operations.
 
+Use **Ctrl** on Linux or **⌘** on macOS with **+**, **−** or **0** to increase, decrease or reset text size. The workspace remembers this setting for terminals and conversations. Undo and redo apply to the field you are editing. Returning to a different draft leaves its edits intact.
+
 A ring on a tab indicates active work. A filled dot marks a reply that finished while hidden. Approval requests and questions have a text badge. Click the request count or press **Ctrl+B**, then **I**, to visit the next request across open sessions. This moves focus without choosing an answer.
 
 In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Linux or **⌘C**, **⌘V** and **⌘F** on macOS to copy, paste and search the scrollback. T3Rex previews pastes containing control characters or line breaks. If your shell supports bracketed paste, it may still wait for Return after you confirm. Output from a command cannot change the clipboard through OSC 52.

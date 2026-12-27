@@ -11,6 +11,7 @@ const paths = {
   below: 'M4 3h16v18H4zM4 12h16',
   close: 'm6 6 12 12M6 18 18 6',
   plus: 'M5 12h14M12 5v14',
+  minus: 'M5 12h14',
   more: 'M5 12h.1M12 12h.1M19 12h.1',
   lift: 'M5 9v11h12v-5M10 4h10v10H10z',
   folder: 'M3 6h7l2 2h9v11H3zM3 11h18',

@@ -384,7 +384,12 @@ function renderBook(message) {
   const reconnected = waiting
   waiting = false
   fatalMessage = ''
+  const oldSize = book?.font_size
   book = message.book
+  const fontSize = book.font_size ?? 14
+  if (oldSize !== fontSize) {
+    document.documentElement.style.setProperty('--reading-size', fontSize + 'px')
+  }
   mac = message.platform === 'macos'
   home = message.home
   remote = message.remote
@@ -409,6 +414,7 @@ function renderBook(message) {
     const p = book.panes[id]
     const t = tiles.get(id) || createTile(p)
     if (t.kind === 'agent') t.view.restore(p, message.sending?.includes(id), reconnected)
+    else t.view.setTextSize(fontSize)
     renderHead(t)
   }
   $('boot').hidden = true
@@ -893,6 +899,22 @@ function splitMenu() {
     paneItems(active()).filter((i) => i && /on the right|below/.test(i.name)),
   )
 }
+function textControls() {
+  const mod = mac ? '⌘' : 'Ctrl '
+  const change = (delta) => () => action('textSize', { delta })
+  return [
+    item('Increase text size', 'plus', change(1), mod + '+', 'Text size'),
+    item('Decrease text size', 'minus', change(-1), mod + '−'),
+    item(
+      'Reset text size',
+      'back',
+      change(0),
+      mod + '0',
+      '',
+      'Current size ' + (book.font_size ?? 14) + ' px',
+    ),
+  ]
+}
 function palette() {
   dialogs.choose('Commands', [
     item('Open a project…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O', 'Workspace'),
@@ -915,6 +937,7 @@ function palette() {
           item('Shell in home folder', 'shell', openHome),
           book.closed.length && item('Restore a closed pane', 'history', closedPanes),
         ]),
+    ...textControls(),
     ...book.sessions.map((s) =>
       item(
         'Switch to ' + s.name,
@@ -953,6 +976,7 @@ function guide() {
     item('Switch session', 'folder', sessions, 'Ctrl B  W'),
     item('T3 projects and worktrees', 'project', t3Projects, 'Ctrl B  D'),
     item('Next agent request', 'agent', nextRequest, 'Ctrl B  I'),
+    ...textControls(),
     ...['left', 'down', 'up', 'right'].map((edge, i) =>
       item(
         'Focus ' + edge,
@@ -1107,6 +1131,11 @@ function keyAction(e, predict = false) {
   if (e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'b') return invoke(prefixMode)
   if (e.ctrlKey && k === 'tab')
     return invoke(() => action('cycle', { tabs: true, delta: e.shiftKey ? -1 : 1 }))
+  if (!e.altKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
+    if (k === '+' || k === '=') return invoke(() => action('textSize', { delta: 1 }))
+    if (k === '-') return invoke(() => action('textSize', { delta: -1 }))
+    if (k === '0') return invoke(() => action('textSize', { delta: 0 }))
+  }
   if ((mac ? e.metaKey : e.altKey) && /^[1-9]$/.test(k)) {
     return invoke(() => {
       const tab = session?.tabs[Number(k) - 1]

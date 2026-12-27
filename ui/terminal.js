@@ -250,6 +250,13 @@ export function createTerminal(host, id, api) {
   }
   return {
     term,
+    setTextSize(size) {
+      if (term.options.fontSize === size) return
+      term.options.fontSize = size
+      // The pane's bounding box did not change. Force the next layout to
+      // remeasure cells and propagate its new columns and rows to the PTY.
+      width = height = 0
+    },
     layout,
     receive,
     get live() {

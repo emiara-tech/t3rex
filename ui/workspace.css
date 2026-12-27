@@ -348,6 +348,7 @@ svg.icon.more {
   height: 100%;
 }
 .xterm .xterm-viewport {
+  background-color: #12151b;
   scrollbar-width: thin;
 }
 .term-find,
@@ -593,7 +594,7 @@ svg.icon.more {
 .form-input {
   display: block;
   padding: 10px 12px;
-  font-size: 14px;
+  font-size: var(--reading-size, 14px);
   flex-shrink: 0;
   width: calc(100% - 12px);
   margin: 0 6px 6px;
@@ -703,7 +704,7 @@ kbd {
   user-select: text;
   -webkit-user-select: text;
   font:
-    12px/1.57 ui-monospace,
+    max(11px, calc(var(--reading-size) - 2px))/1.57 ui-monospace,
     Menlo,
     'DejaVu Sans Mono',
     monospace;

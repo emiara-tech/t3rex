@@ -382,6 +382,13 @@ test(
     if (!mac) {
       await delay(350)
       await snap('draft')
+      xdo('key', '--delay', '80', 'ctrl+equal', 'ctrl+equal', 'ctrl+equal')
+      await stageReached('larger')
+      await snap('large')
+      xdo('key', 'ctrl+minus')
+      await stageReached('smaller')
+      xdo('key', 'ctrl+0')
+      await stageReached('default-text')
       xdo('key', 'ctrl+shift+p')
     }
     await stageReached('palette')

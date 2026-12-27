@@ -197,6 +197,23 @@
       throw Error('Opening the project replaced the draft')
     report('project-picker')
     report('draft')
+    if (!mac) {
+      const rows = () => tile('shell').querySelectorAll('.xterm-rows > div').length
+      const promptSize = () => parseFloat(getComputedStyle(find('#prompt')).fontSize)
+      const originalRows = rows()
+      const originalSize = promptSize()
+      await until(
+        'larger shell and chat text',
+        () => rows() < originalRows && promptSize() === originalSize + 3,
+      )
+      report('larger')
+      await until('smaller text', () => promptSize() === originalSize + 2)
+      report('smaller')
+      await until('default text', () => promptSize() === originalSize && rows() === originalRows)
+      if (agent() !== root || !find('#prompt').value.includes('+piped-context'))
+        throw Error('Resizing the text replaced the pane or its draft')
+      report('default-text')
+    }
     if (mac) key('p', { metaKey: true })
     await until('palette', () => document.querySelector('[role="dialog"][aria-label="Commands"]'))
     report('palette')

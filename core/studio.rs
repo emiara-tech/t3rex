@@ -700,6 +700,7 @@ impl Studio<'_> {
                         focus = !matches!(
                             edit,
                             Edit::Resize { .. }
+                                | Edit::TextSize { .. }
                                 | Edit::Rename { .. }
                                 | Edit::Focus { .. }
                                 | Edit::Reorder { .. }

@@ -12,7 +12,7 @@
   --mint: #8ee3c2;
   --gold: #efc28b;
   font:
-    14px/1.52 -apple-system,
+    var(--reading-size, 14px)/1.52 -apple-system,
     BlinkMacSystemFont,
     system-ui,
     sans-serif;
@@ -269,7 +269,7 @@ article {
   width: fit-content;
 }
 .answer {
-  font-size: 15px;
+  font-size: calc(var(--reading-size) + 1px);
   line-height: 1.59;
 }
 .answer > :first-child {
@@ -309,7 +309,7 @@ blockquote {
 code,
 pre {
   font:
-    13px/1.55 ui-monospace,
+    calc(var(--reading-size) - 1px)/1.55 ui-monospace,
     monospace;
 }
 code {
@@ -334,7 +334,7 @@ table {
   display: block;
   overflow: auto;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--reading-size);
   margin: 12px 0;
 }
 th,
@@ -348,7 +348,7 @@ th {
 }
 details {
   color: var(--muted);
-  font-size: 12px;
+  font-size: max(11px, calc(var(--reading-size) - 2px));
   padding: 3px 0;
 }
 summary {
@@ -387,7 +387,7 @@ textarea {
   width: 100%;
   padding: 0 4px;
   margin-bottom: 8px;
-  font-size: 15px;
+  font-size: calc(var(--reading-size) + 1px);
   line-height: 1.45;
   max-height: min(30cqh, 260px);
 }
@@ -479,7 +479,7 @@ select {
     padding-inline: 13px;
   }
   .answer {
-    font-size: 14px;
+    font-size: var(--reading-size);
   }
   #empty {
     padding-top: 32px;
@@ -651,7 +651,7 @@ article img {
 }
 #review .detail {
   font:
-    12px/1.5 ui-monospace,
+    max(11px, calc(var(--reading-size) - 2px))/1.5 ui-monospace,
     monospace;
   color: var(--text);
   white-space: pre-wrap;
@@ -745,7 +745,7 @@ footer {
   }
   textarea {
     margin-bottom: 1px;
-    font-size: 13px;
+    font-size: calc(var(--reading-size) - 1px);
   }
   #review {
     max-height: 35cqh;

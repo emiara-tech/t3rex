@@ -8,6 +8,12 @@ use std::{
 
 pub const FORMAT: u32 = 1;
 pub const MAX_DRAFT: usize = 512 * 1024;
+const DEFAULT_FONT: u8 = 14;
+const FONT_RANGE: std::ops::RangeInclusive<u8> = 11..=24;
+
+fn default_font() -> u8 {
+    DEFAULT_FONT
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -159,6 +165,8 @@ pub struct Closed {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Book {
     pub format: u32,
+    #[serde(default = "default_font")]
+    pub font_size: u8,
     pub sessions: Vec<Session>,
     pub active: Option<Id>,
     pub panes: BTreeMap<Id, Pane>,
@@ -172,6 +180,7 @@ impl Default for Book {
     fn default() -> Self {
         Self {
             format: FORMAT,
+            font_size: DEFAULT_FONT,
             sessions: vec![],
             active: None,
             panes: BTreeMap::new(),
@@ -194,6 +203,9 @@ pub enum Edit {
         id: Id,
     },
     Zoom,
+    TextSize {
+        delta: i8,
+    },
     Swap {
         target: Option<Id>,
     },
@@ -241,6 +253,7 @@ pub enum Edit {
 impl Book {
     pub fn validate(&self) -> Result<()> {
         ensure!(self.format == FORMAT, "Unsupported workspace version.");
+        ensure!(FONT_RANGE.contains(&self.font_size), "Invalid text size.");
         let mut seen = HashSet::new();
         let mut mounted = HashSet::new();
         let mut threads = HashSet::new();
@@ -534,6 +547,16 @@ impl Book {
 
     pub fn edit(&mut self, edit: Edit, bounds: Rect) -> Result<()> {
         match edit {
+            Edit::TextSize { delta } => {
+                self.font_size = match delta {
+                    0 => DEFAULT_FONT,
+                    -1 | 1 => self
+                        .font_size
+                        .saturating_add_signed(delta)
+                        .clamp(*FONT_RANGE.start(), *FONT_RANGE.end()),
+                    _ => bail!("Choose a single text size step."),
+                };
+            }
             Edit::Session { id } => {
                 ensure!(self.sessions.iter().any(|s| s.id == id), "Session is gone.");
                 self.active = Some(id);
