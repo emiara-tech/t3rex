@@ -18,6 +18,7 @@
     "test:service": "node --test --test-concurrency=1 test/service.integration.ts test/drivers.integration.ts",
     "test:desktop": "bash scripts/test-desktop.sh",
     "test:package": "bash scripts/test-desktop.sh package",
+    "test:wayland": "bash test/host/wayland.sh",
     "test:remote": "node --test test/remote.integration.ts",
     "assets": "node scripts/assets.mjs"
   },
