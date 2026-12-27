@@ -314,6 +314,10 @@ summary {
 details + article {
   margin-top: 17px;
 }
+.inspect {
+  margin-inline-start: 8px;
+  color: var(--mint);
+}
 #activity {
   color: var(--mint);
   padding-top: 7px;

@@ -19,10 +19,21 @@ if (args.includes('--version') || args.includes('-v')) {
   else write({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro' })
 } else if (codex && args.includes('app-server')) {
   record('app-server')
-  let thread
+  let thread, pendingQuestion
   for await (const line of createInterface({ input: process.stdin })) {
-    const { method, params = {}, id } = JSON.parse(line)
-    if (!method) continue
+    const { method, params = {}, id, result } = JSON.parse(line)
+    if (!method) {
+      if (pendingQuestion && id === pendingQuestion.id) {
+        const { finish } = pendingQuestion
+        pendingQuestion = undefined
+        const ok =
+          result?.answers?.choice?.answers?.[0] === 'Inspect' &&
+          result?.answers?.note?.answers?.[0] === 'local only'
+        record(ok ? 'answers/verified' : 'answers/mismatch')
+        await finish(ok ? 'Fixture answers verified.' : 'Unexpected fixture answers.')
+      }
+      continue
+    }
     record(method)
     if (id === undefined) continue
     const reply = (result) => write({ id, result })
@@ -141,19 +152,61 @@ if (args.includes('--version') || args.includes('-v')) {
         const refs = { threadId, turnId: turn.id }
         reply({ turn })
         emit('turn/started', { threadId, turn })
-        const assistant = {
-          type: 'agentMessage',
-          id: randomUUID(),
-          text: '',
-          phase: 'final_answer',
-          memoryCitation: null,
+        const finish = async (text) => {
+          const assistant = {
+            type: 'agentMessage',
+            id: randomUUID(),
+            text: '',
+            phase: 'final_answer',
+            memoryCitation: null,
+          }
+          emit('item/started', { ...refs, item: assistant, startedAtMs: Date.now() })
+          emit('item/agentMessage/delta', { ...refs, itemId: assistant.id, delta: text })
+          await delay(75)
+          emit('item/completed', { ...refs, item: { ...assistant, text }, completedAtMs: Date.now() })
+          emit('turn/completed', { threadId, turn: { ...turn, status: 'completed' } })
         }
-        emit('item/started', { ...refs, item: assistant, startedAtMs: Date.now() })
-        const text = '**Codex** local adapter response.'
-        emit('item/agentMessage/delta', { ...refs, itemId: assistant.id, delta: text })
-        await delay(75)
-        emit('item/completed', { ...refs, item: { ...assistant, text }, completedAtMs: Date.now() })
-        emit('turn/completed', { threadId, turn: { ...turn, status: 'completed' } })
+        if (params.input?.some((part) => part.text?.includes('fixture-question'))) {
+          const command = {
+            type: 'commandExecution',
+            id: randomUUID(),
+            command: 'show-fixture-output',
+            commandActions: [],
+            cwd: thread.cwd,
+            status: 'inProgress',
+          }
+          emit('item/started', { ...refs, item: command, startedAtMs: Date.now() })
+          const aggregatedOutput = 'fixture rows\n'.repeat(2400) + '<img onerror="bad"> complete ✓'
+          emit('item/completed', {
+            ...refs,
+            item: { ...command, aggregatedOutput, status: 'completed', exitCode: 0, durationMs: 25 },
+            completedAtMs: Date.now(),
+          })
+          pendingQuestion = { id: randomUUID(), finish }
+          write({
+            method: 'item/tool/requestUserInput',
+            id: pendingQuestion.id,
+            params: {
+              ...refs,
+              isBlocking: true,
+              itemId: randomUUID(),
+              questions: [
+                {
+                  id: 'choice',
+                  header: 'Next step',
+                  question: 'How should the fixture proceed?',
+                  options: [
+                    { label: 'Inspect', description: 'Review the sample' },
+                    { label: 'Skip', description: 'Skip the sample' },
+                  ],
+                },
+                { id: 'note', header: 'Note', question: 'Which scope?', options: [] },
+              ],
+            },
+          })
+          break
+        }
+        await finish('**Codex** local adapter response.')
         break
       }
       default:

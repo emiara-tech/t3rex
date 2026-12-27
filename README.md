@@ -23,6 +23,8 @@ Use **Options** to refresh the model list in the current checkout. The permissio
 
 During a turn, **Return** queues the next message. **Steer** sends the draft to the running turn. **Delegate** gives the draft to a child agent in the same checkout. Open the child's status button to follow its conversation. The parent stays open.
 
+Expand an activity row to see its input and output. **View details** requests the saved result from T3 when the preview is incomplete. Use **Wrap lines** to inspect long lines. Results over a million characters show their beginning and end. The viewer marks any omission and copies only the displayed text.
+
 Edit or cancel your queued messages in the pane. **Send now** asks T3 to steer with that queued message and can interrupt active work. **Stop** also stops delegated work. Use **Start** to release a paused message after the turn ends. **Changes** opens the conversation's checkpoint diff. **Fork** opens a new thread with the original history and a fresh composer.
 
 ## Try a package

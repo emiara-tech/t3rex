@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
+import { inspectable, itemBody, preview } from './t3/detail.ts'
 import { available, status, isWorking } from './t3/state.ts'
 import type { Selection, Runtime, Interaction, Decision } from './t3/types.ts'
 
@@ -114,12 +115,10 @@ function snapshot(p: Pane) {
         message,
         steps,
         fileName,
-        diffStr,
         description,
         toolName,
         childThreadId,
         targetThreadId,
-        outputOmitted,
         attachments,
         exitCode,
         additions,
@@ -128,7 +127,6 @@ function snapshot(p: Pane) {
         phase,
         progress,
       } = r
-      const format = (s: unknown) => (typeof s === 'string' ? s : JSON.stringify(s, null, 2))
       return {
         id,
         type,
@@ -139,22 +137,19 @@ function snapshot(p: Pane) {
         message,
         steps,
         fileName,
-        diffStr: diffStr?.slice(0, 32000),
         description,
         toolName,
         childThreadId,
         targetThreadId,
         attachments: attachments?.map((a) => a.name),
         error: r.failure?.message,
-        outputOmitted,
         exitCode,
         additions,
         deletions,
         streaming,
         phase,
         progress,
-        input: format(r.input)?.slice(0, 8000),
-        output: format(r.output)?.slice(0, 16000),
+        ...preview(r),
       }
     })
   const pending = v?.pending.map(({ request, row }) => {
@@ -223,7 +218,7 @@ function snapshot(p: Pane) {
       title: x.title || x.prompt,
       status: x.parked && x.status === 'idle' ? 'waiting' : x.status,
       progress: x.progress,
-      result: x.result?.slice(0, 2000),
+      result: x.result?.slice(0, 2000).toWellFormed(),
     })),
     lastError: t?.lastError,
   })
@@ -390,10 +385,33 @@ async function action(p: Pane, m: Action) {
       await c.delegate(t, run, m.text, m.selection)
       break
     }
+    case 'item': {
+      const timeline = c.timeline
+      const original = timeline.rows.find((r) => r.id === m.item)
+      if (!original || !timeline.visible(original) || !inspectable(original))
+        throw Error('This result is no longer available here.')
+      const full = await c.item(t.id, original.id)
+      if (
+        !full ||
+        full.id !== original.id ||
+        full.type !== original.type ||
+        full.threadId !== original.threadId ||
+        c.timeline !== timeline ||
+        !timeline.rows.some((r) => r.id === original.id && timeline.visible(r))
+      )
+        throw Error('The history changed. Open the result again.')
+      emit(p, { kind: 'item', nonce: m.nonce, ...itemBody(full) })
+      break
+    }
     case 'diff': {
       if (!c.timeline.turnCount) throw Error('No checkpoint is available yet.')
       const diff = await c.diff(t.id, c.timeline.turnCount)
-      emit(p, { kind: 'diff', text: diff.slice(0, 1024 * 1024), truncated: diff.length > 1024 * 1024 })
+      emit(p, {
+        kind: 'diff',
+        nonce: m.nonce,
+        text: diff.slice(0, 1024 * 1024).toWellFormed(),
+        truncated: diff.length > 1024 * 1024,
+      })
       break
     }
     case 'editQueued':

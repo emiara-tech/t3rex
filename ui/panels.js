@@ -98,9 +98,42 @@ export function panels(focus) {
     input.select()
     return promise
   }
-  function diff(text, truncated = false) {
-    const { panel, promise } = show('Changes in this conversation', 'changes')
-    const pre = el('pre', 'full-diff')
+  function inspect(title, copy) {
+    const { panel } = show(title, 'changes')
+    const status = el('p', 'explanation', 'Loading from T3…')
+    panel.append(status)
+    return (result) => {
+      if (!panel.isConnected) return
+      if (!result) return close()
+      const { text, truncated, diff } = result
+      const pre = el('pre', diff ? 'full-diff' : 'full-output')
+      pre.tabIndex = 0
+      status.remove()
+      if (diff && text.split('\n', 12001).length <= 12000) renderDiff(pre, text)
+      else pre.textContent = text || 'No changes recorded.'
+      panel.append(pre)
+      if (truncated)
+        panel.append(
+          el('div', 'explanation', 'This result is long. Only the displayed portion will be copied.'),
+        )
+      const toolbar = el('div', 'panel-foot')
+      const wrap = el('button', 'secondary', 'Wrap lines')
+      wrap.setAttribute('aria-pressed', 'false')
+      wrap.onclick = () => wrap.setAttribute('aria-pressed', String(pre.classList.toggle('wrap')))
+      const copyText = el('button', 'secondary', 'Copy')
+      copyText.disabled = !text
+      copyText.onclick = (event) => {
+        if (event.isTrusted) {
+          copy(text)
+          copyText.textContent = 'Copied'
+        }
+      }
+      toolbar.append(wrap, copyText)
+      panel.append(toolbar)
+      pre.focus()
+    }
+  }
+  function renderDiff(pre, text) {
     for (const line of (text || 'No changes recorded.').split('\n')) {
       const type =
         line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ')
@@ -114,9 +147,6 @@ export function panels(focus) {
                 : ''
       pre.append(el('span', type, line + '\n'))
     }
-    panel.append(pre)
-    if (truncated) panel.append(el('div', 'explanation', 'Showing the first 1 MiB of the diff.'))
-    return promise
   }
   async function choose(title, items, position) {
     const { panel, promise } = show(title, position ? 'pop' : 'choices', position)
@@ -196,7 +226,9 @@ export function panels(focus) {
       return true
     }
     if (e.key === 'Tab') {
-      const targets = [...shade.querySelectorAll('input,textarea,button:not(:disabled)')]
+      const targets = [
+        ...shade.querySelectorAll('input,textarea,button:not(:disabled),pre[tabindex="0"]'),
+      ]
       const i = targets.indexOf(document.activeElement)
       if (targets.length) targets[(i + (e.shiftKey ? -1 : 1) + targets.length) % targets.length].focus()
       return true
@@ -216,7 +248,7 @@ export function panels(focus) {
     key,
     choose,
     edit,
-    diff,
+    inspect,
     confirm,
     paste,
     close,

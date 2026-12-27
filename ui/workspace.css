@@ -652,6 +652,7 @@ kbd {
   width: 6px;
   height: 6px;
 }
+.full-output,
 .full-diff {
   overflow: auto;
   background: #15181e;
@@ -669,6 +670,17 @@ kbd {
 .full-diff span {
   display: block;
   min-width: max-content;
+}
+.changes .wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.changes .wrap span {
+  min-width: 0;
+}
+.changes button[aria-pressed='true'] {
+  color: var(--accent);
+  background: #26423d;
 }
 .full-diff .add {
   background: #224038;

@@ -20,6 +20,7 @@ export type Book = {
 
 type AgentEvent = {
   kind: string
+  text?: string
   status?: string
   lastError?: string
   ready?: boolean

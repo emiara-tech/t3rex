@@ -143,5 +143,54 @@ test(
     }
     assert.equal(threads.size, 3)
     assert.equal(t3.directory.threads.size, 3)
+    await t.test('Codex question and command output survive the provider round trip', async () => {
+      const id = paneIds[0]
+      const thread = [...t3.directory.threads.values()].find(
+        (v) => v.modelSelection.model === agents[0].model,
+      )!
+      assert.equal(thread.modelSelection.instanceId, 'codex')
+      assert.ok(threads.has(thread.id))
+      t3.open(thread.id)
+      await t3.send(thread, 'fixture-question')
+      const view = await service.agent(id, (m) => !!m.pending?.length || m.status === 'Failed')
+      const question = view.pending?.[0]
+      assert.equal(question?.type, 'question', view.lastError)
+      assert.ok(question?.request)
+      const data = {
+        thread: thread.id,
+        checkout: cwd,
+        request: question.request,
+        kind: 'answer',
+        nonce: 'answers',
+        answers: {
+          choice: { selectedOptionValues: ['Inspect'] },
+          note: { customAnswer: 'local only' },
+        },
+      }
+      const mark = service.send({ op: 'action', id, data })
+      const response = await service.agent(id, (e) => e.nonce === data.nonce, mark)
+      assert.equal(response.kind, 'ok', response.message)
+      await until('verified Codex reply', () => t3.timeline?.lastAnswer === 'Fixture answers verified.')
+      assert.ok((await calls()).includes('codex answers/verified'))
+      const command = t3.timeline!.rows.find(
+        (r) => r.type === 'command_execution' && r.input === 'show-fixture-output',
+      )
+      assert.ok(command)
+      const full = await t3.item(thread.id, command.id)
+      assert.equal(full?.exitCode, 0)
+      assert.ok(String(full?.output).endsWith('complete ✓'))
+      const inspect = (item: string) =>
+        service.send({
+          op: 'action',
+          id,
+          data: { kind: 'item', item, nonce: item, thread: thread.id },
+        })
+      const more = await service.agent(id, (m) => m.kind === 'item', inspect(command.id))
+      assert.ok(more.text?.includes('complete ✓'))
+      const hidden = t3.timeline!.rows.find((r) => r.type === 'user_input_request')!
+      const blocked = await service.agent(id, (m) => m.nonce === hidden.id, inspect(hidden.id))
+      assert.equal(blocked.kind, 'error')
+      assert.equal(blocked.text, undefined)
+    })
   },
 )

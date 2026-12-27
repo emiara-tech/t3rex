@@ -417,6 +417,48 @@
       )
       if (find('#model').value !== model) throw Error('Provider changed after sending')
       report(label)
+      if (driver === 'codex') {
+        await submit('fixture-question')
+        await until(
+          'two provider questions',
+          () => agent().querySelectorAll('#review fieldset').length === 2,
+        )
+        find('#review button').click()
+        if (find('#notice').hidden || !find('#notice').textContent.includes('required questions'))
+          throw Error('Incomplete answers were accepted')
+        find('#review input[type="radio"]').click()
+        const answer = find('#review fieldset:last-of-type input[type="text"]')
+        answer.value = 'local only'
+        answer.dispatchEvent(new Event('input'))
+        find('#review button').click()
+        await until(
+          'answers delivered to Codex',
+          () =>
+            find('#review').hidden && find('#rows').textContent.includes('Fixture answers verified.'),
+        )
+        report('questions')
+        const view = [...agent().querySelectorAll('#rows details')]
+          .find((row) => row.querySelector('summary')?.textContent === 'show-fixture-output')
+          ?.querySelector('.inspect')
+        if (!view) throw Error('Long tool output was hidden')
+        view.closest('details').open = true
+        view.click()
+        await until('long command output', () =>
+          document.querySelector('.full-output')?.textContent.includes('complete ✓'),
+        )
+        const output = document.querySelector('.full-output')
+        if (
+          !output.textContent.includes('<img onerror="bad">') ||
+          output.querySelector('img') ||
+          !output.textContent.includes('show-fixture-output') ||
+          !output.textContent.endsWith('Exit 0')
+        )
+          throw Error('Command output changed or was interpreted as markup')
+        document.querySelector('.panel button[aria-pressed="false"]').click()
+        if (!output.classList.contains('wrap')) throw Error('Line wrapping failed')
+        key('Escape')
+        report('details')
+      }
     }
     prefix('b')
     await until('previous tab', () => find('article.answer strong')?.textContent === 'Codex')

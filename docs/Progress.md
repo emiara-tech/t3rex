@@ -73,3 +73,9 @@ The v0.2 Mac prototype remains at [957d64c](https://github.com/emiara-tech/t3rex
 
 - Followed the pinned T3 queue contracts through the real server. **Send now** promotes a queued user message to steering. **Start** can release a held message after a stop. A trial on Ubuntu exposed a gap between shell and detail events. Start waits for both views to agree the turn ended. Notifications and child wakeups have no user queue controls.
 - The Linux desktop trial changed a tracked file during the reply, verified the checkpoint diff, rejected a stale edit from a second client and checked promotion, pause, resume, delegation and a fork. The original tab retained its unsent draft. Both Omarchy and an Ubuntu 24.04 guest passed. The server suite passed all 14 checks against the pinned release and the isolated installed CLI. The local Rust, Clippy, type check, 20 TypeScript tests and 11 staged service checks passed.
+
+## Eleventh checkpoint · Delivery recovery and activity details
+
+- A failed inbox write now retries in the running workspace. A storage fault test restored the pending text once and left the T3 turn count unchanged. Receipts survive failed file cleanup. Both native hosts allow a full draft edit including JSON expansion while the PTY framing limit is unchanged. The service tests edited a 512 KiB draft and verified that rejecting overflow left the prior version intact.
+- A local app-server peer asked a multiple-choice question and a text question through T3. Both Linux desktops verified the answers, fetched the result of a specific command through T3 and displayed its literal HTML, final Unicode line and exit code. The adapter rejects detail requests for unrelated items. Activity previews also cover Unicode at a clipping boundary.
+- All 15 Rust tests and 24 TypeScript tests passed on Omarchy. The 14 staged provider and service checks and the desktop trial passed on Ubuntu 24.04. These runs used no model account.

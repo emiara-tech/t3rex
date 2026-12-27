@@ -379,6 +379,8 @@ test(
     await stageReached('interrupt')
     await stageReached('reconnected')
     await stageReached('codex')
+    await stageReached('questions')
+    await stageReached('details')
     await stageReached('claude')
     await stageReached('history')
     await stageReached('done')
@@ -404,6 +406,7 @@ test(
     )
     const methods = await readFile(witness, 'utf8')
     assert.ok(methods.includes('codex turn/start') && methods.includes('claude user'))
+    assert.ok(methods.includes('codex answers/verified'))
     assert.equal((await readFile(join(root, 'shell-starts'), 'utf8')).trim().split('\n').length, 2)
   },
 )

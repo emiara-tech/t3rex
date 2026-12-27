@@ -181,6 +181,9 @@ export interface Item {
   input?: unknown
   output?: unknown
   outputOmitted?: boolean
+  textOmitted?: boolean
+  outputExpired?: boolean
+  results?: unknown[]
   exitCode?: number
   description?: string
   toolName?: string | null

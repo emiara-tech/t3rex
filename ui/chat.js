@@ -136,6 +136,12 @@ export function createAgent(host, initial, post, dialogs, remote) {
     const nonce = crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()
     const text = edit.value
     pending = { nonce, kind, text }
+    if (kind === 'item' || kind === 'diff') {
+      pending.inspect = dialogs.inspect(
+        kind === 'item' ? 'Activity details' : 'Changes in this conversation',
+        (text) => post({ kind: 'copy', text }),
+      )
+    }
     $('notice').hidden = true
     if (kind === 'older') loadingOlder = true
     const message = {
@@ -156,6 +162,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
   }
   function forward(message) {
     if (!post(message)) {
+      pending?.inspect?.()
       pending = null
       loadingOlder = false
       notice('The request did not reach the workspace. Your draft is still here.')
@@ -497,6 +504,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
                 row.fileName ||
                 row.toolName ||
                 row.description ||
+                (row.type === 'command_execution' && row.input?.split('\n', 1)[0].slice(0, 160)) ||
                 row.type.replaceAll('_', ' ')),
           ),
         )
@@ -506,7 +514,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
           row.output,
           row.text,
           row.error,
-          row.outputOmitted ? 'Full output available in T3 Code.' : '',
+          row.outputExpired ? 'Result removed from T3 history.' : '',
         ]
           .filter(Boolean)
           .join('\n')
@@ -529,6 +537,11 @@ export function createAgent(host, initial, post, dialogs, remote) {
           detail.append(pre)
         }
         if (row.exitCode != null) detail.append(node('small', 'Exit ' + row.exitCode))
+        if (row.more) {
+          const more = button('View details', () => dispatch('item', { item: row.id }))
+          more.className = 'inspect'
+          detail.append(more)
+        }
         return detail
       }
     }
@@ -832,8 +845,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
   $('shell').onclick = () => post({ kind: 'shell' })
   $('diff').onclick = () => dispatch('diff')
   const receive = (m) => {
-    if (m.kind === 'diff') {
-      dialogs.diff(m.text, m.truncated)
+    if (m.kind === 'diff' || m.kind === 'item') {
+      if (pending?.nonce === m.nonce) pending.inspect?.({ ...m, diff: m.kind === 'diff' || m.diff })
       return
     }
     if (m.kind === 'focus') {
@@ -852,6 +865,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     }
     if (m.kind === 'offline') {
       online = false
+      pending?.inspect?.()
       pending = afterSave = null
       loadingOlder = false
       if (!state || !state.thread) {
@@ -867,6 +881,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     if (m.kind === 'ok' || m.kind === 'error') {
       if (m.kind === 'error') notice(m.message)
       if (pending && m.nonce === pending.nonce) {
+        if (m.kind === 'error') pending.inspect?.()
         if (m.kind === 'error' && state.thread) {
           selection = state.selection
           runtime = state.runtime
