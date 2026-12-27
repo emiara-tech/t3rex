@@ -108,6 +108,7 @@ svg.icon.more {
 }
 #tabs-list {
   display: flex;
+  min-width: 0;
   gap: 4px;
   align-items: center;
   max-width: calc(100% - 98px);
@@ -132,6 +133,48 @@ svg.icon.more {
 #tabs-end {
   display: flex;
   gap: 2px;
+  flex-shrink: 0;
+}
+#requests,
+.tab-activity[data-state='request'] {
+  background: #473a2b;
+  color: #ffcf92;
+  font-size: 11px;
+  font-weight: 560;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+#requests {
+  margin-left: auto;
+  height: 24px;
+  padding-inline: 9px;
+  cursor: pointer;
+}
+#requests:hover {
+  background: #604a31;
+}
+.tab-activity {
+  flex-shrink: 0;
+}
+.tab-activity[data-state='failed'] {
+  color: #ff9989;
+  font-weight: bold;
+}
+.tab-activity[data-state='working'],
+.tab-activity[data-state='done'] {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+}
+.tab-activity[data-state='done'] {
+  background: var(--accent);
+}
+.tab:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .tab {
   display: flex;
@@ -305,6 +348,7 @@ svg.icon.more {
   height: 100%;
 }
 .xterm .xterm-viewport {
+  background-color: #12151b;
   scrollbar-width: thin;
 }
 .term-find,
@@ -417,6 +461,7 @@ svg.icon.more {
 .welcome-actions,
 .panel-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: center;
   align-items: center;
@@ -549,7 +594,7 @@ svg.icon.more {
 .form-input {
   display: block;
   padding: 10px 12px;
-  font-size: 14px;
+  font-size: var(--reading-size, 14px);
   flex-shrink: 0;
   width: calc(100% - 12px);
   margin: 0 6px 6px;
@@ -652,13 +697,14 @@ kbd {
   width: 6px;
   height: 6px;
 }
+.full-output,
 .full-diff {
   overflow: auto;
   background: #15181e;
   user-select: text;
   -webkit-user-select: text;
   font:
-    12px/1.57 ui-monospace,
+    max(11px, calc(var(--reading-size) - 2px))/1.57 ui-monospace,
     Menlo,
     'DejaVu Sans Mono',
     monospace;
@@ -669,6 +715,17 @@ kbd {
 .full-diff span {
   display: block;
   min-width: max-content;
+}
+.changes .wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.changes .wrap span {
+  min-width: 0;
+}
+.changes button[aria-pressed='true'] {
+  color: var(--accent);
+  background: #26423d;
 }
 .full-diff .add {
   background: #224038;

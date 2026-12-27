@@ -181,6 +181,9 @@ export interface Item {
   input?: unknown
   output?: unknown
   outputOmitted?: boolean
+  textOmitted?: boolean
+  outputExpired?: boolean
+  results?: unknown[]
   exitCode?: number
   description?: string
   toolName?: string | null
@@ -215,6 +218,11 @@ export interface Run {
   modelSelection: Selection
   ordinal: number
   userMessageId: string
+  queuePosition?: number | null
+  queueHeld?: boolean
+  steerWhenReadyRunId?: string
+  freshContext?: boolean
+  outputSchema?: unknown
   startedAt?: string | null
   completedAt?: string | null
   failure?: { message?: string }
@@ -224,6 +232,7 @@ export interface Task {
   runId: string | null
   title: string | null
   status: string
+  parked?: boolean
   providerInstanceId: string
   childThreadId: string | null
   prompt: string
@@ -245,6 +254,8 @@ export interface Message {
   text: string
   streaming: boolean
   role?: string
+  notification?: unknown
+  delegatedCompletion?: unknown
 }
 export interface Projection {
   messages?: Message[]

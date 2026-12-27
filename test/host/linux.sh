@@ -1,19 +1,25 @@
 #!/bin/bash
-# Run inside a private X server (for example xvfb-run -a dbus-run-session --).
 # Supply the directory containing Exact's app and app.exact.
 set -euo pipefail
+if [[ ${T3REX_TEST_XVFB:-} != 1 ]]; then
+  unset WAYLAND_DISPLAY
+  export T3REX_TEST_XVFB=1 XDG_SESSION_TYPE=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
+  exec xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' dbus-run-session -- bash "$0" "$@"
+fi
 source_dir=$(cd "$1" && pwd)
 test -f "$source_dir/app.exact"
-stage=$(mktemp -d)
+root=$(mktemp -d /tmp/t3rex-test-XXXXXXXX)
+stage="$root/T3RexExperimental"
 pid=
 cleanup() {
   if [[ -n "$pid" ]]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   fi
-  rm -rf "$stage"
+  rm -rf "$root"
 }
 trap cleanup EXIT
+mkdir "$stage"
 cp "$source_dir/app" "$source_dir/app.exact" "$stage"
 mkdir "$stage/assets" "$stage/bin" "$stage/profile"
 export HOME="$stage/profile" T3REX_TEST_EVENTS="$stage/events" GDK_BACKEND=x11
@@ -27,6 +33,7 @@ window.__packet = (channel, encoded) => {
   if (channel === 'data') post('consumed');
 };
 entry.oninput = () => send({input: entry.value});
+entry.onkeypress = e => send({key: e.key, character: e.charCode});
 window.addEventListener('resize', () => send({width: innerWidth}));
 post('ready');
 post('status:Widget ready');
@@ -60,4 +67,16 @@ xdotool mousemove --window "$window" 65 75 click 1
 expect '"channel":"command","value":"sessions"'
 xdotool type --delay 40 'T3Rex'
 expect '"input":"T3Rex"'
-echo 'Exact toolbar, WebKit, pipe, resize and keyboard passed.'
+xdotool key --delay 50 ctrl+shift+u 0 3 b b space
+expect '"input":"T3Rexλ"'
+xdotool key --delay 50 ctrl+shift+u 0 3 b b Return
+# Depending on WebKitGTK the input method either commits directly or
+# exposes the Unicode character on keypress. Neither is an ordinary Return.
+expect $'"input":"T3Rexλλ"\n"key":"Enter","character":955'
+if grep -qF '"key":"Enter","character":13' "$T3REX_TEST_EVENTS"; then
+  echo 'Unicode composition also emitted a carriage return' >&2
+  exit 1
+fi
+xdotool key Return
+expect '"key":"Enter","character":13'
+echo 'Exact toolbar, WebKit, pipe, resize, keyboard and GTK input method passed.'

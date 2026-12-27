@@ -17,6 +17,7 @@ use std::{
 const MAX_STATE: u64 = 64 * 1024 * 1024;
 const STATE: &str = "workspace.json";
 const BACKUP: &str = "workspace.previous.json";
+const RECENT_HANDOFFS: usize = 128;
 
 pub fn home() -> Result<PathBuf> {
     if let Some(value) = env::var_os("T3REX_HOME") {
@@ -205,7 +206,7 @@ impl Store {
         let item: Handoff = serde_json::from_slice(&read(path, MAX_DRAFT as u64 * 6 + 16384)?)?;
         ensure!(path == item.path(&self.dir), "Invalid handoff ID.");
         if book.handoffs.contains(&item.id) {
-            fs::remove_file(path)?;
+            self.remove_delivered(path)?;
             return Ok(None);
         }
         ensure!(
@@ -232,10 +233,36 @@ impl Store {
         };
         let id = next.insert(source, Kind::Agent, item.place, item.folder, &item.text)?;
         next.handoffs.push(item.id);
+        // Keep recent receipts for recovery. An old receipt is still needed if
+        // its file survived a failed unlink or its absence cannot be verified.
+        if next.handoffs.len() > RECENT_HANDOFFS {
+            let mut old = next.handoffs.len() - RECENT_HANDOFFS;
+            let inbox = self.dir.join("inbox");
+            next.handoffs.retain(|receipt| {
+                if old == 0 {
+                    return true;
+                }
+                old -= 1;
+                inbox
+                    .join(format!("{receipt}.json"))
+                    .try_exists()
+                    .unwrap_or(true)
+            });
+        }
         self.save(&next)?;
         *book = next;
-        fs::remove_file(path)?;
+        // The draft is already durable. Always refresh its pane. A leftover
+        // inbox file takes the receipt path on the next pass and retries cleanup.
+        let _ = self.remove_delivered(path);
         Ok(Some(id))
+    }
+
+    fn remove_delivered(&self, path: &Path) -> Result<()> {
+        fs::remove_file(path).context("Could not remove the processed inbox file.")?;
+        if let Ok(dir) = File::open(self.dir.join("inbox")) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
     }
 }
 
@@ -382,6 +409,40 @@ mod tests {
         assert!(db.deliver(&mut restarted, &file)?.is_none());
         assert_eq!(restarted, b);
         assert!(db.pending()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn old_receipts_expire_only_after_inbox_cleanup() -> Result<()> {
+        let parent = tempdir()?;
+        let dir = parent.path().join("state");
+        let (mut db, mut book, _) = Store::open(dir.clone())?;
+        let source = book.open(parent.path().to_owned(), false);
+        let message = |text: &str| Handoff {
+            id: Id::new_v4(),
+            source,
+            folder: parent.path().to_owned(),
+            place: Place::Here,
+            text: text.to_string(),
+        };
+        let first = message("first");
+        let second = message("second");
+        first.deposit(&dir)?;
+        let pane = db.deliver(&mut book, &first.path(&dir))?.unwrap();
+        first.deposit(&dir)?;
+        book.handoffs
+            .extend((0..RECENT_HANDOFFS).map(|_| Id::new_v4()));
+        second.deposit(&dir)?;
+        assert_eq!(db.deliver(&mut book, &second.path(&dir))?, Some(pane));
+        assert!(book.handoffs.contains(&first.id));
+        assert_eq!(book.handoffs.len(), RECENT_HANDOFFS + 1);
+        assert!(db.deliver(&mut book, &first.path(&dir))?.is_none());
+        let third = message("third");
+        third.deposit(&dir)?;
+        db.deliver(&mut book, &third.path(&dir))?;
+        assert_eq!(book.panes[&pane].draft, "first\n\nsecond\n\nthird");
+        assert!(!book.handoffs.contains(&first.id));
+        assert_eq!(book.handoffs.len(), RECENT_HANDOFFS);
         Ok(())
     }
 

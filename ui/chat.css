@@ -12,7 +12,7 @@
   --mint: #8ee3c2;
   --gold: #efc28b;
   font:
-    14px/1.52 -apple-system,
+    var(--reading-size, 14px)/1.52 -apple-system,
     BlinkMacSystemFont,
     system-ui,
     sans-serif;
@@ -105,6 +105,27 @@ header {
   text-overflow: ellipsis;
   direction: rtl;
 }
+#timeline {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+#latest {
+  position: absolute;
+  bottom: 6px;
+  right: 20px;
+  padding: 5px 12px;
+  border: 1px solid #ffffff29;
+  background: #282e38;
+  color: var(--text);
+  box-shadow: 0 3px 12px #0005;
+  border-radius: 18px;
+}
+#latest:hover {
+  background: #333b47;
+}
 main {
   flex: 1;
   overflow: auto;
@@ -183,14 +204,26 @@ h4 {
   font-size: 13px;
 }
 .thread span {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .thread small {
   font-size: 11px;
   color: var(--muted);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thread small.active {
+  color: var(--mint);
+}
+.thread small.pinned {
+  color: var(--gold);
 }
 #history {
+  display: flex;
+  flex-flow: column;
   position: absolute;
   inset: 42px 10px auto;
   max-height: 65cqh;
@@ -206,6 +239,19 @@ h4 {
   display: block;
   width: 100%;
   padding: 9px 0 14px;
+}
+#matches {
+  overflow: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+#history-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  color: var(--muted);
 }
 #older {
   margin-bottom: 16px;
@@ -223,7 +269,7 @@ article {
   width: fit-content;
 }
 .answer {
-  font-size: 15px;
+  font-size: calc(var(--reading-size) + 1px);
   line-height: 1.59;
 }
 .answer > :first-child {
@@ -263,7 +309,7 @@ blockquote {
 code,
 pre {
   font:
-    13px/1.55 ui-monospace,
+    calc(var(--reading-size) - 1px)/1.55 ui-monospace,
     monospace;
 }
 code {
@@ -288,7 +334,7 @@ table {
   display: block;
   overflow: auto;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--reading-size);
   margin: 12px 0;
 }
 th,
@@ -302,7 +348,7 @@ th {
 }
 details {
   color: var(--muted);
-  font-size: 12px;
+  font-size: max(11px, calc(var(--reading-size) - 2px));
   padding: 3px 0;
 }
 summary {
@@ -313,6 +359,10 @@ summary {
 }
 details + article {
   margin-top: 17px;
+}
+.inspect {
+  margin-inline-start: 8px;
+  color: var(--mint);
 }
 #activity {
   color: var(--mint);
@@ -337,7 +387,7 @@ textarea {
   width: 100%;
   padding: 0 4px;
   margin-bottom: 8px;
-  font-size: 15px;
+  font-size: calc(var(--reading-size) + 1px);
   line-height: 1.45;
   max-height: min(30cqh, 260px);
 }
@@ -429,7 +479,7 @@ select {
     padding-inline: 13px;
   }
   .answer {
-    font-size: 14px;
+    font-size: var(--reading-size);
   }
   #empty {
     padding-top: 32px;
@@ -601,7 +651,7 @@ article img {
 }
 #review .detail {
   font:
-    12px/1.5 ui-monospace,
+    max(11px, calc(var(--reading-size) - 2px))/1.5 ui-monospace,
     monospace;
   color: var(--text);
   white-space: pre-wrap;
@@ -609,9 +659,14 @@ article img {
 #queue > div {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
 }
+#queue .release {
+  color: var(--text);
+}
 #queue span {
+  min-width: min(8em, 100%);
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
@@ -690,7 +745,7 @@ footer {
   }
   textarea {
     margin-bottom: 1px;
-    font-size: 13px;
+    font-size: calc(var(--reading-size) - 1px);
   }
   #review {
     max-height: 35cqh;

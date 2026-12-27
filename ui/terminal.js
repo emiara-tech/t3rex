@@ -2,6 +2,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes'
+import { awaitCharacter, composing, onReturn } from './keyboard.js'
 
 function node(tag, name, text) {
   const el = document.createElement(tag)
@@ -131,11 +132,12 @@ export function createTerminal(host, id, api) {
     api.button('down', 'Next match', () => find()),
     api.button('close', 'Close search', closeFind),
   )
+  onReturn(query, (e) => {
+    e.preventDefault()
+    find(e.shiftKey)
+  })
   query.onkeydown = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      find(e.shiftKey)
-    } else if (e.key === 'Escape') closeFind()
+    if (e.key === 'Escape' && !composing(e)) closeFind()
   }
   query.oninput = () => find()
   bar.hidden = true
@@ -165,7 +167,11 @@ export function createTerminal(host, id, api) {
   term.onTitleChange((title) => api.title(title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 140)))
   term.onBell(() => api.bell())
   term.onSelectionChange(() => api.selected(term.hasSelection()))
-  term.attachCustomKeyEventHandler((event) => !event.defaultPrevented && !api.reserved(event))
+  term.attachCustomKeyEventHandler((event) => {
+    if (event.defaultPrevented || api.reserved(event)) return false
+    // xterm handles the resulting keypress, including the normal carriage return.
+    return event.type !== 'keydown' || composing(event) || !awaitCharacter(event)
+  })
   term.onResize(({ cols, rows }) => {
     if (mounted && live) post({ op: 'size', size: { cols, rows } })
   })
@@ -244,6 +250,13 @@ export function createTerminal(host, id, api) {
   }
   return {
     term,
+    setTextSize(size) {
+      if (term.options.fontSize === size) return
+      term.options.fontSize = size
+      // The pane's bounding box did not change. Force the next layout to
+      // remeasure cells and propagate its new columns and rows to the PTY.
+      width = height = 0
+    },
     layout,
     receive,
     get live() {

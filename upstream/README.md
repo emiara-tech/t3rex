@@ -1,6 +1,14 @@
 # Exact integration and contribution log
 
-The normal application build uses unmodified Expo Exact at the revision in [versions.env](versions.env). Proposed changes stay outside the compiler checkout and product setup. No issue or patch has been sent to the maintainers.
+Product builds use the Expo Exact revision in [versions.env](versions.env). Release builds use its unmodified sources. The Mac development build temporarily annotates one Swift closure. The Linux ARM64 experiment uses a disposable source tree. No issue or patch has been sent to maintainers.
+
+## Swift development host
+
+The [Xcode 26.6 build](https://github.com/emiara-tech/t3rex/actions/runs/52162842092/job/161299578552) failed to choose an overload of `Data.withUnsafeMutableBytes` in the development host's window trace converter. [The proposed fix](0002-macos-trace-buffer.patch) explicitly names the raw buffer type. This preserves the pixel conversion and does not change a public API. The source line also exists at [ced7bbc](https://github.com/expo/exact/blob/ced7bbc00196ee1ccab8c24da6366597962e31cd/host/macos/swift/ControlTrace.swift#L100).
+
+After setup, run `upstream/check-trace.sh` with Swift and Foundation. The [reproduction](repro/trace.swift) extracts the actual function from the pinned Git object, supplies a small in-memory bitmap and checks the bytes for padded rows and absent storage. Swift 6.3.3 on x86-64 Linux reproduced the ambiguity in Swift 5 language mode and passed the conversion checks with the annotation. That trial does not exercise AppKit.
+
+On macOS, `pnpm build` uses [a wrapper](with-macos-trace.sh) around the project-local compiler for the development build. It checks the pinned file before applying the change and restores it on exit. An interrupted build can leave the one-line diff behind. Review it before reversing it. A custom `EXACT_BIN` outside the project manages its own SDK. The release host omits the trace converter. Remove the wrapper when the pin no longer needs the change.
 
 ## Linux web content and local modules
 
@@ -25,5 +33,5 @@ The [platform guide](https://github.com/expo/exact/blob/25b7044267bb328f00a2c549
 Run `upstream/check-linux.sh` with Rust via rustup, patch, Git, rsync, jq, GTK 4.14 development files, dpkg-deb, Xvfb, D-Bus, xauth, xdotool and xclip. It builds a stock CLI, reproduces the refusal, applies the patch only in a disposable tree, checks formatting, runs the Linux CLI tests and builds a provider-only release. On ARM64 it also checks that a plain app using a prebuilt presenter is still refused. A private X server runs the unpacked package and checks the native field through keyboard and clipboard input.
 
 - The original Ubuntu ARM64 trial reproduced the stock refusal.
-- On Linux x86-64 the patched CLI passed all 26 Linux operation tests, linked the field with the x86-64 presenter protocol, built an amd64 Debian package and passed the GTK interaction trial. A [separate native ARM64 job](../.github/workflows/exact-provider.yml) exercises the same script.
+- On x86-64 Linux and a [native ARM64 runner](https://github.com/emiara-tech/t3rex/actions/runs/52164774630/job/161305780348), the patched CLI passed all 26 Linux operation tests, linked with the matching presenter protocol, built an amd64 or arm64 Debian package and passed the GTK interaction trial. The patched ARM64 CLI continued to refuse a plain app using a prebuilt presenter.
 - Before submitting anything, refresh the patch against upstream, read its current `AGENTS.md` and scoped rules, review the relevant Linux release matrix and run the upstream gate. Include the actual architecture, receipts and remaining limitations with any proposed change.

@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { isolated, until } from './fixtures/connect.ts'
 import { studio } from './fixtures/studio.ts'
+import { decodeFrame, type Decoded } from '../src/t3/frames.ts'
 
 test(
   'the shared agent service uses T3’s Codex, Claude and Vibe transports',
@@ -143,5 +144,127 @@ test(
     }
     assert.equal(threads.size, 3)
     assert.equal(t3.directory.threads.size, 3)
+    await t.test('Codex question and command output survive the provider round trip', async () => {
+      const id = paneIds[0]
+      const thread = [...t3.directory.threads.values()].find(
+        (v) => v.modelSelection.model === agents[0].model,
+      )!
+      assert.equal(thread.modelSelection.instanceId, 'codex')
+      assert.ok(threads.has(thread.id))
+      t3.open(thread.id)
+      await t3.send(thread, 'fixture-question')
+      const view = await service.agent(id, (m) => !!m.pending?.length || m.status === 'Failed')
+      const question = view.pending?.[0]
+      assert.equal(question?.type, 'question', view.lastError)
+      assert.ok(question?.request)
+      const data = {
+        thread: thread.id,
+        checkout: cwd,
+        request: question.request,
+        kind: 'answer',
+        nonce: 'answers',
+        answers: {
+          choice: { selectedOptionValues: ['Inspect'] },
+          note: { customAnswer: 'local only' },
+        },
+      }
+      const mark = service.send({ op: 'action', id, data })
+      const response = await service.agent(id, (e) => e.nonce === data.nonce, mark)
+      assert.equal(response.kind, 'ok', response.message)
+      await until('verified Codex reply', () => t3.timeline?.lastAnswer === 'Fixture answers verified.')
+      assert.ok((await calls()).includes('codex answers/verified'))
+      const command = t3.timeline!.rows.find(
+        (r) => r.type === 'command_execution' && r.input === 'show-fixture-output',
+      )
+      assert.ok(command)
+      const full = await t3.item(thread.id, command.id)
+      assert.equal(full?.exitCode, 0)
+      assert.ok(String(full?.output).endsWith('complete ✓'))
+      const inspect = (item: string) =>
+        service.send({
+          op: 'action',
+          id,
+          data: { kind: 'item', item, nonce: item, thread: thread.id },
+        })
+      const more = await service.agent(id, (m) => m.kind === 'item', inspect(command.id))
+      assert.ok(more.text?.includes('complete ✓'))
+      const hidden = t3.timeline!.rows.find((r) => r.type === 'user_input_request')!
+      const blocked = await service.agent(id, (m) => m.nonce === hidden.id, inspect(hidden.id))
+      assert.equal(blocked.kind, 'error')
+      assert.equal(blocked.text, undefined)
+    })
+    await t.test('long replies travel as updates to a single visible row', async () => {
+      const id = paneIds[2]
+      const thread = [...t3.directory.threads.values()].find(
+        (v) => v.modelSelection.instanceId === instanceId,
+      )!
+      assert.ok(threads.has(thread.id))
+      const subscribe = () => service.send({ op: 'action', id, data: { kind: 'stream' } })
+      const first = await service.agent(id, (m) => !!m.frame && !m.base, subscribe())
+      assert.equal(first.thread, thread.id)
+      assert.ok(first.frame)
+      let current: Decoded | undefined = decodeFrame(undefined, { ...first, frame: first.frame })
+      assert.ok(current)
+      // Other directory events may arrive between the base and the test
+      // observer waking up. Decode every frame that follows this exact base.
+      let index = service.events.findIndex((event) => event.data === first) + 1
+      assert.ok(index > 0)
+      await t3.send(thread, 'fixture-stream')
+      let bytes = 0,
+        expanded = 0,
+        count = 0
+      await until('entire streamed response', () => {
+        for (; index < service.events.length; index++) {
+          const e = service.events[index]
+          if (e.id !== id || e.data?.kind !== 'state') continue
+          const data = e.data
+          assert.ok(data.frame)
+          current = decodeFrame(current, { ...data, frame: data.frame })
+          assert.ok(current)
+          count++
+          bytes += Buffer.byteLength(JSON.stringify(e))
+          expanded += Buffer.byteLength(
+            JSON.stringify({ ...e, data: { ...data, base: undefined, change: undefined, ...current } }),
+          )
+          // A completed response can precede T3's checkpoint for the same
+          // turn. Compare the transcript after both updates reach the pane.
+          if (
+            !data.working &&
+            (data.changes ?? 0) >= 2 &&
+            current.rows.some((r) => r.text?.endsWith('end-of-stream'))
+          )
+            return true
+        }
+        return false
+      })
+      const answer = current.rows.filter((r) => r.text?.includes('Block 1 🌱'))
+      assert.equal(answer.length, 1)
+      assert.equal(answer[0].text!.match(/Block \d+ 🌱/gu)?.length, 18)
+      t.diagnostic(count + ' frames, ' + bytes + ' bytes, ' + expanded + ' bytes as full snapshots')
+      assert.ok(bytes < expanded)
+      const fresh = await service.agent(id, (m) => !!m.frame && !m.base, subscribe())
+      assert.notEqual(fresh.frame, current.frame)
+      assert.deepEqual(fresh.rows, current.rows)
+      assert.deepEqual(fresh.providers, current.providers)
+    })
+    await t.test('a malformed provider character cannot drop a conversation frame', async () => {
+      const id = paneIds[2]
+      const thread = [...t3.directory.threads.values()].find(
+        (v) => v.modelSelection.instanceId === instanceId,
+      )!
+      assert.ok(threads.has(thread.id))
+      const start = service.events.length
+      await t3.send(thread, 'fixture-unicode')
+      await service.agent(id, (m) => m.kind === 'state' && !m.working && (m.changes ?? 0) >= 3, start)
+      const snapshot = await service.agent(
+        id,
+        (m) => !!m.frame && !m.base && !!m.rows?.some((r) => r.text?.includes('Malformed')),
+        service.send({ op: 'action', id, data: { kind: 'stream' } }),
+      )
+      assert.equal(
+        snapshot.rows?.find((r) => r.text?.includes('Malformed'))?.text,
+        'Malformed \ufffd followed by literal \\ud800 and 🌱',
+      )
+    })
   },
 )

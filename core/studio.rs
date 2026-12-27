@@ -36,6 +36,7 @@ enum Incoming {
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Op {
     Sync,
+    Projects,
     Bounds {
         width: f64,
         height: f64,
@@ -227,10 +228,12 @@ struct Studio<'a> {
     book: Book,
     bounds: Rect,
     terms: HashMap<Id, Terminal>,
+    media: HashMap<Id, crate::media::Root>,
     bridge: Option<Bridge>,
+    projects: Option<(Id, Instant)>,
     retry: Instant,
     tx: Tx,
-    problem_files: HashSet<PathBuf>,
+    retry_files: HashMap<PathBuf, Instant>,
     // Sent text is cleared only when the matching request is accepted.
     submissions: HashMap<Id, (String, String)>,
 }
@@ -258,7 +261,7 @@ impl Studio<'_> {
             .panes
             .values()
             .any(|p| p.kind == Kind::Agent && self.book.locate(p.id).is_some());
-        if !wanted {
+        if !wanted && self.projects.is_none() {
             self.bridge.take();
             return Ok(());
         }
@@ -277,6 +280,10 @@ impl Studio<'_> {
 
     fn offline(&mut self, why: &str) -> Result<()> {
         self.bridge.take();
+        if self.projects.take().is_some() {
+            emit(json!({"op":"projects","message":why}))?;
+        }
+        self.media.clear();
         if !self.submissions.is_empty() {
             self.submissions.clear();
             self.snapshot(false)?;
@@ -290,6 +297,7 @@ impl Studio<'_> {
 
     fn changed(&mut self, focus: bool) -> Result<()> {
         self.terms.retain(|id, _| self.book.locate(*id).is_some());
+        self.media.retain(|id, _| self.book.locate(*id).is_some());
         self.snapshot(focus)?;
         self.connect_agents()
     }
@@ -400,9 +408,13 @@ impl Studio<'_> {
                     | "mode"
                     | "fork"
                     | "startServer"
-                    | "interruptQueue"
+                    | "startQueued"
+                    | "promoteQueued"
                     | "removeQueued"
                     | "editQueued"
+                    | "item"
+                    | "historyPage"
+                    | "stream"
                     | "diff"
             ),
             "Unsupported T3 action."
@@ -450,15 +462,52 @@ impl Studio<'_> {
         Ok(())
     }
 
-    fn response(&mut self, gen_id: Id, data: Value) -> Result<()> {
+    fn list_projects(&mut self) -> Result<()> {
+        if self.projects.is_some() {
+            return Ok(());
+        }
+        let ticket = Id::new_v4();
+        self.projects = Some((ticket, Instant::now()));
+        self.retry = Instant::now();
+        self.connect_agents()?;
+        if let Some(bridge) = &mut self.bridge
+            && let Err(e) = bridge.send(json!({"kind":"projects","ticket":ticket}))
+        {
+            self.offline(&e.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn response(&mut self, gen_id: Id, mut data: Value) -> Result<()> {
         if !self.bridge.as_ref().is_some_and(|b| b.generation == gen_id) {
+            return Ok(());
+        }
+        if data["kind"] == "projects" {
+            if let Some((ticket, _)) = self.projects
+                && data["ticket"] == json!(ticket)
+            {
+                self.projects = None;
+                emit(
+                    json!({"op":"projects","locations":data["locations"],"message":data["message"]}),
+                )?;
+                self.connect_agents()?;
+            }
             return Ok(());
         }
         let id: Id = serde_json::from_value(data["id"].clone())?;
         let Some(pane) = self.book.panes.get(&id) else {
             return Ok(());
         };
+        if self.book.locate(id).is_none() || pane.kind != Kind::Agent {
+            return Ok(());
+        }
+        // The browser gets display data only. Directory identity comes from the
+        // adapter that bound the conversation and never from a Markdown link.
+        let root = data.as_object_mut().and_then(|o| o.remove("media"));
         let kind = data["kind"].as_str().unwrap_or_default();
+        if kind == "offline" || kind == "state" {
+            self.media.remove(&id);
+        }
         if kind == "open" {
             if let Some(thread) = data["thread"].as_str() {
                 return self.page(Op::Resume {
@@ -496,6 +545,13 @@ impl Studio<'_> {
                 self.save(next)?;
                 self.snapshot(false)?;
             }
+            if let Some(root) = root.filter(|v| !v.is_null()) {
+                let root: crate::media::Root = serde_json::from_value(root)?;
+                let pane = &self.book.panes[&id];
+                if pane.thread.is_some() && root.path == pane.folder {
+                    self.media.insert(id, root);
+                }
+            }
         } else if matches!(kind, "error" | "ok") {
             if let Some((nonce, text)) = self.submissions.get(&id)
                 && data["nonce"].as_str() == Some(nonce.as_str())
@@ -523,6 +579,7 @@ impl Studio<'_> {
 
     fn page(&mut self, op: Op) -> Result<()> {
         match op {
+            Op::Projects => self.list_projects(),
             Op::Sync => {
                 self.terms.clear();
                 if let Some(b) = &mut self.bridge {
@@ -596,13 +653,17 @@ impl Studio<'_> {
                 Ok(())
             }
             Op::Image { id, path, ticket } => {
-                let url = crate::media::data(&self.folder(id)?, &path).ok();
+                let url = self.media.get(&id).and_then(|root| root.data(&path).ok());
                 emit(json!({"op":"image","ticket":ticket,"url":url}))
             }
             Op::Reveal { .. } | Op::Browse { .. } if self.peer.is_some() => {
                 bail!("Opening desktop applications is disabled on remote hosts.")
             }
-            Op::Reveal { id, path } => crate::media::reveal(&self.folder(id)?, &path),
+            Op::Reveal { id, path } => self
+                .media
+                .get(&id)
+                .context("Connect to the checkout to show this file.")?
+                .reveal(&path),
             Op::Browse { url } => crate::media::browse(&url),
             other => {
                 let mut next = self.book.clone();
@@ -639,6 +700,7 @@ impl Studio<'_> {
                         focus = !matches!(
                             edit,
                             Edit::Resize { .. }
+                                | Edit::TextSize { .. }
                                 | Edit::Rename { .. }
                                 | Edit::Focus { .. }
                                 | Edit::Reorder { .. }
@@ -713,20 +775,37 @@ impl Studio<'_> {
     fn inbox(&mut self) -> Result<()> {
         let files = self.store.pending()?;
         if files.is_empty() {
+            self.retry_files.clear();
             return Ok(());
+        }
+        let now = Instant::now();
+        if !self.retry_files.is_empty() {
+            let remaining: HashSet<_> = files.iter().collect();
+            self.retry_files.retain(|file, _| remaining.contains(file));
         }
         let pending = files
             .into_iter()
-            .filter(|f| !self.problem_files.contains(f))
+            .filter(|f| self.retry_files.get(f).is_none_or(|at| now >= *at))
             .take(128)
             .collect::<Vec<_>>();
         for file in pending {
             match self.store.deliver(&mut self.book, &file) {
-                Ok(Some(_)) => self.changed(true)?,
-                Ok(None) => {}
+                Ok(delivered) => {
+                    self.retry_files.remove(&file);
+                    if delivered.is_some() {
+                        self.changed(true)?;
+                    }
+                }
                 Err(e) => {
-                    self.problem_files.insert(file);
-                    notify(format!("Saved the incoming text for recovery. {e}"))?;
+                    if self
+                        .retry_files
+                        .insert(file, now + Duration::from_secs(3))
+                        .is_none()
+                    {
+                        notify(format!(
+                            "Kept a shell handoff in the inbox. Retrying automatically. {e}"
+                        ))?;
+                    }
                 }
             }
         }
@@ -789,7 +868,9 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
     let reader = tx.clone();
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
-            if line.len() < 2_000_000 && reader.send(Incoming::Page(line)).is_err() {
+            // An editor write carries the saved and edited 512 KiB drafts.
+            // A JSON escape can take six bytes per input byte.
+            if line.len() < 8 * 1024 * 1024 && reader.send(Incoming::Page(line)).is_err() {
                 return;
             }
         }
@@ -801,10 +882,12 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
         book,
         bounds: Rect::window(1050., 660.),
         terms: HashMap::new(),
+        media: HashMap::new(),
         bridge: None,
+        projects: None,
         retry: Instant::now(),
         tx,
-        problem_files: HashSet::new(),
+        retry_files: HashMap::new(),
         submissions: HashMap::new(),
     };
     app.store.save(&app.book)?;
@@ -818,6 +901,18 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
             tick = Instant::now();
             if let Err(e) = app.inbox() {
                 notify(e.to_string())?;
+            }
+            if app
+                .projects
+                .is_some_and(|(_, start)| start.elapsed() > Duration::from_secs(30))
+            {
+                app.projects = None;
+                emit(
+                    json!({"op":"projects","message":"T3 Code did not return a project list. Try again."}),
+                )?;
+                if let Err(e) = app.connect_agents() {
+                    app.offline(&e.to_string())?;
+                }
             }
             if app.bridge.is_none()
                 && app.retry <= tick

@@ -4,6 +4,10 @@
 
 Put a shell and a graphical agent in the same split tree. Move either one into a tab or another split while it runs. T3Rex owns the layout, terminals and unsent drafts. Your local T3 Code server owns the conversations, providers and permission decisions. Rex is optional.
 
+![T3Rex on Linux showing a terminal with a Git diff and a T3 conversation reviewing the same change](docs/Workspace.png)
+
+*The packaged Linux app reviewing a sample checkout. A local fixture supplied the reply through T3 Code.*
+
 ## From a shell to a conversation
 
 Open a project folder and run this in the **T3Rex terminal**.
@@ -17,15 +21,26 @@ A draft opens beside your shell. The second command appends to the only agent in
 
 Select terminal text and press **Ctrl+B**, then **A**, to add the selection to a draft. In a conversation, **Shell** opens a terminal in the thread's checkout. **History** resumes another conversation without replacing the current draft.
 
+In **History**, search by title or model, use the arrow keys to choose a row and press Return. Pinned conversations come first. Results include active and completed conversations in the same checkout. Use **Previous** and **Next** to page through them. Archived conversations stay in T3 Code.
+
 Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry integration. T3Rex reads available models and options from that server. An agent pane can connect to a running local server or start one with your confirmation. A new project needs explicit registration. An ordinary shell works without T3.
 
+Choose **T3 projects** on the welcome screen or press **Ctrl+B**, then **D**, to search registered projects and their active worktrees by name or path. **Resume** returns to an existing session. **Open** starts a fresh agent draft in the selected folder. Browsing from a shell-only workspace requests temporary read access to the running server.
+
 Use **Options** to refresh the model list in the current checkout. The permission picker shows the modes supported by the selected provider. Review permission requests in the conversation. Project-wide approval rules and private requests require the original T3 Code client.
+
+During a turn, **Return** queues the next message. **Steer** sends the draft to the running turn. **Delegate** gives the draft to a child agent in the same checkout. Open the child's status button to follow its conversation. The parent stays open.
+
+Expand an activity row to see its input and output. **View details** requests the saved result from T3 when the preview is incomplete. Use **Wrap lines** to inspect long lines. Results over a million characters show their beginning and end. The viewer marks any omission and copies only the displayed text.
+
+Edit or cancel your queued messages in the pane. **Send now** asks T3 to steer with that queued message and can interrupt active work. **Stop** also stops delegated work. Use **Start** to release a paused message after the turn ends. **Changes** opens the conversation's checkpoint diff. **Fork** opens a new thread with the original history and a fresh composer.
 
 ## Try a package
 
 Run the [Desktop workflow](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml) manually to publish Linux and macOS artifacts, or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
 
 - **Ubuntu 24.04 amd64** · In the directory with the checksums and packages, run `sha256sum -c SHA256SUMS` and install the matching `.deb` with `sudo apt install ./T3Rex-*-ubuntu-24.04-amd64.deb`. Open T3Rex Experimental from the menu or run `t3rex-experimental "$PWD"`. The package supplies an AppArmor profile for the installed WebKit host. The sandbox stays enabled.
+- **Arch Linux and Omarchy x86-64** · In the Arch package directory, run `sha256sum -c SHA256SUMS` and install the verified package with `sudo pacman -U ./t3rex-experimental-*.pkg.tar.zst`. Pacman resolves the GTK and WebKitGTK dependencies. The launcher and SSH helper are on PATH.
 - **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental "$PWD"`. Keep the directory together. This needs compatible glibc, GTK 4, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.
 - **Apple silicon** · For a local build, run `shasum -a 256 -c SHA256SUMS` in `dist/packages` and open the unzipped application. The experimental app is ad hoc signed. Downloaded archives lack Developer ID signing and notarization, so Gatekeeper can block them. Build locally to try it.
 
@@ -33,7 +48,7 @@ Run the [Desktop workflow](https://github.com/emiara-tech/t3rex/actions/workflow
 
 Use Git, Rust via rustup (the checkout pins the toolchain), Node 24 LTS or 26, pnpm, and rsync. Keep the project-local `.research` directory while building. Exact's native builds use its source tree. The first build compiles several hundred crates.
 
-- **macOS 14+ on Apple silicon** needs Xcode with its macOS SDK selected. The development app is ad hoc signed.
+- **macOS 14+ on Apple silicon** needs Xcode with its macOS SDK selected. The development build uses a [temporary Swift compatibility fix](upstream/README.md#swift-development-host). The app is ad hoc signed.
 - **Linux x86-64** needs GTK 4.14 or newer, WebKitGTK 6.0 and a C toolchain. On Ubuntu 24.04 use `build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev rsync`. Use `xdg-utils` to open links and folders.
 - **Agent panes** need a compatible T3 CLI. Set `T3REX_CLI` to its absolute path when needed. Development builds also need Node on PATH. The reference integration uses T3 0.1.18 and orchestration protocol 2.
 
@@ -55,9 +70,15 @@ T3REX_OPEN="$PWD" dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
 
 Run `pnpm run package` to rebuild in release mode and write archives and SHA-256 checksums to `dist/packages`. The Ubuntu package also requires `dpkg-deb` and `xz-utils`. The intermediate host built by Exact alone omits the workspace service and assets. Distribute only the assembled packages.
 
+On x86-64 Linux, `pnpm run package:arch` converts the verified portable archive into a pacman package in `dist/packages/arch`. It requires Docker for the pinned Arch builder. To use a release from another build machine, pass the directory containing its tarball and checksums as the last argument. Build from a matching checkout and a trusted archive.
+
 ## Working in a session
 
 Drag a divider to resize. Double-click it to balance the split. Drag a pane's title to another pane's edge to move it, or to the center to swap. The pane menu and **Commands** expose the same operations.
+
+Use **Ctrl** on Linux or **⌘** on macOS with **+**, **−** or **0** to increase, decrease or reset text size. The workspace remembers this setting for terminals and conversations. Undo and redo apply to the field you are editing. Returning to a different draft leaves its edits intact.
+
+A ring on a tab indicates active work. A filled dot marks a reply that finished while hidden. Approval requests and questions have a text badge. Click the request count or press **Ctrl+B**, then **I**, to visit the next request across open sessions. This moves focus without choosing an answer.
 
 In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Linux or **⌘C**, **⌘V** and **⌘F** on macOS to copy, paste and search the scrollback. T3Rex previews pastes containing control characters or line breaks. If your shell supports bracketed paste, it may still wait for Return after you confirm. Output from a command cannot change the clipboard through OSC 52.
 
@@ -72,6 +93,8 @@ In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Li
 | Swap sides or rotate | S or O |
 | Lift to a tab or join the previous tab | M or G |
 | Previous or next tab | B or N |
+| Next agent request | I |
+| T3 projects and worktrees | D |
 | Close or reopen pane | X or U |
 | Sessions, command palette or help | W, P or ? |
 | Repeat until Escape | R |

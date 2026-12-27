@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname, resolve } from 'node:path'
-import { copyFile, mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rename, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { stopShell } from './fixtures/shell.ts'
 import { isolated, until } from './fixtures/connect.ts'
 import { studio } from './fixtures/studio.ts'
@@ -22,6 +23,22 @@ test(
     const bin = join(root, 'test-helpers')
     const exe = join(bin, 't3rex-core')
     const state = join(profile, 'workspace.json')
+    const cli = join(root, 'observe-cli')
+    await writeFile(
+      cli,
+      [
+        '#!/bin/sh',
+        'if [ "$1 $2 $3" = "auth session issue" ]; then',
+        '  for scope do',
+        '    case "$scope" in orchestration:read|orchestration:operate) echo "$scope" >> "$HOME/scopes";; esac',
+        '  done',
+        'fi',
+        'if [ "$1 $2 $3" = "auth session revoke" ]; then echo revoked >> "$HOME/scopes"; fi',
+        'exec "$FIXTURE_CLI" "$@"',
+        '',
+      ].join('\n'),
+      { mode: 0o700 },
+    )
     const env = {
       HOME: root,
       SHELL: '/bin/sh',
@@ -29,7 +46,8 @@ test(
       LANG: 'en_US.UTF-8',
       TMPDIR: process.env.TMPDIR,
       GIT_CONFIG_NOSYSTEM: '1',
-      T3REX_CLI: options.cli,
+      T3REX_CLI: cli,
+      FIXTURE_CLI: options.cli,
       T3CODE_HOME: options.home,
       T3REX_HOME: profile,
       T3CODE_NO_ANALYTICS: '1',
@@ -65,6 +83,23 @@ test(
     service = studio(exe, env)
     const { sessions } = await service.book()
     assert.equal(sessions.length, 0)
+    await t.test(
+      'the project picker works without an agent pane and only requests read access',
+      async () => {
+        const projects = await service.wait(
+          'project directory',
+          (e) => e.op === 'projects',
+          service.send({ op: 'projects' }),
+        )
+        assert.ok(
+          projects.locations?.some((v) => v.path === cwd && !v.worktree && !v.count),
+          projects.message,
+        )
+        assert.equal(await readFile(join(root, 'scopes'), 'utf8'), 'orchestration:read\nrevoked\n')
+        assert.equal(t3.directory.threads.size, 0)
+        assert.equal((await service.book()).sessions.length, 0)
+      },
+    )
     await t.test('only the profile owner can open its store', async () => {
       const second = studio(exe, env)
       try {
@@ -144,6 +179,18 @@ test(
       assert.equal(ack.op, 'saved')
       assert.ok(!ack.merged)
     }
+    await t.test('editing a full draft survives JSON expansion and rejects overflow', async () => {
+      const base = 'short-reply\n\nlater context'
+      const full = '\x1b'.repeat(512 * 1024)
+      const next = full.slice(1) + 'Z'
+      await write(full, base)
+      await write(next, full)
+      const mark = service.send({ op: 'draft', id, text: next + 'λ', base: next })
+      const conflict = await service.wait('draft limit', (e) => e.op === 'saveFailed', mark)
+      assert.ok(conflict.stored === next)
+      await write(base, next)
+      assert.equal(t3.directory.threads.size, 0)
+    })
     const failed = await service.agent(id, (m) => m.nonce === 'stale', submit('short-reply', 'stale'))
     assert.equal(failed.kind, 'error')
     assert.equal(t3.directory.threads.size, 0)
@@ -226,6 +273,31 @@ test(
       assert.equal(count(), 2)
     })
     await t.test(
+      'a shell handoff retries in the running workspace after a storage failure',
+      async () => {
+        const backup = join(profile, 'workspace.previous.json')
+        const inbox = join(profile, 'inbox')
+        await rm(backup)
+        await mkdir(backup)
+        const mark = input('printf "unsent after retry" | agent --here')
+        await service.wait(
+          'retry notice',
+          (e) => e.op === 'notice' && e.message.includes('Retrying automatically'),
+          mark,
+        )
+        assert.equal((await readdir(inbox)).length, 1)
+        assert.equal(JSON.parse(await readFile(state, 'utf8')).panes[id].draft, 'newer')
+        await rm(backup, { recursive: true })
+        const applied = await service.book(
+          (b) => b.panes[id]?.draft.includes('unsent after retry'),
+          mark,
+        )
+        assert.equal(applied.panes[id].draft, 'newer\n\nunsent after retry')
+        assert.deepEqual(await readdir(inbox), [])
+        assert.equal(count(), 2)
+      },
+    )
+    await t.test(
       'a new linked worktree stays bound through discovery, delivery and opening a shell',
       async () => {
         const topic = join(root, 'topic checkout')
@@ -290,6 +362,19 @@ test(
           'T3 existing worktree',
           () => t3.directory.threads.get(reply.thread!)?.worktreePath === topic,
         )
+        const access = await readFile(join(root, 'scopes'), 'utf8')
+        const projects = await service.wait(
+          'listing an active worktree',
+          (e) => e.op === 'projects',
+          service.send({ op: 'projects' }),
+        )
+        assert.ok(projects.locations?.some((v) => v.path === topic && v.worktree && v.count === 1))
+        assert.ok(projects.locations?.some((v) => v.path === cwd && !v.worktree && v.count === 1))
+        assert.equal(
+          await readFile(join(root, 'scopes'), 'utf8'),
+          access,
+          'Use the existing pane connection',
+        )
         const result = await service.book(
           (b) => Object.keys(b.panes).length === 4,
           service.send({
@@ -310,6 +395,27 @@ test(
         assert.equal(unsafe.kind, 'error')
         assert.match(unsafe.message, /permissions changed/)
         assert.equal(t3.directory.threads.size, 2)
+        const image =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        const preview = async (id: string) => {
+          const ticket = randomUUID()
+          const from = service.send({ op: 'image', id, path: 'preview.png', ticket })
+          return (await service.wait('preview', (e) => e.op === 'image' && e.ticket === ticket, from))
+            .url
+        }
+        assert.ok(!Object.hasOwn(reply, 'media'), 'Directory identity must stay in the service')
+        await writeFile(join(topic, 'preview.png'), Buffer.from(image, 'base64'))
+        assert.equal(await preview(next.id), 'data:image/png;base64,' + image)
+        assert.equal(await preview(extra.id), null, 'An unrelated pane must not authorize an image')
+        await rename(topic, topic + '.original')
+        await mkdir(topic)
+        try {
+          await writeFile(join(topic, 'preview.png'), Buffer.from(image, 'base64'))
+          assert.equal(await preview(next.id), null, 'Replacement checkout must not supply images')
+        } finally {
+          await rename(topic, topic + '.replacement')
+          await rename(topic + '.original', topic)
+        }
       },
     )
   },

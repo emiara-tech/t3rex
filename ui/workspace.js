@@ -1,7 +1,10 @@
 import { createAgent } from './chat.js'
+import { desktopJson } from '../src/desktop.ts'
 import { createTerminal } from './terminal.js'
 import { el, icon, button } from './icons.js'
 import { panels } from './panels.js'
+import { composing } from './keyboard.js'
+import { commitCharacter, editShortcut, installEditing } from './editing.js'
 
 const $ = (id) => document.getElementById(id)
 const desk = $('desk')
@@ -20,6 +23,7 @@ let book,
   prefixTimer
 let toastTimer,
   dragging,
+  requestFocus,
   pasteTarget,
   tabDrag,
   tabKey = '',
@@ -35,8 +39,11 @@ const send = (message) => {
     dialogs.busy(fatalMessage || 'Workspace disconnected.', reconnect)
     return false
   }
-  const line = JSON.stringify(message)
-  if (new TextEncoder().encode(line).length >= 2000000) {
+  const line = desktopJson(message)
+  // Allow both versions of a full, JSON-escaped draft. PTYs have a
+  // separate 2 MB framing limit and can survive desktop app upgrades.
+  const limit = message.op === 'input' || message.op === 'binary' ? 2000000 : 8 * 1024 * 1024
+  if (new TextEncoder().encode(line).length >= limit) {
     toast('This action exceeds the desktop message limit. Shorten the text.')
     return false
   }
@@ -90,6 +97,44 @@ function opposite(id = currentTab?.focus) {
 function openFolder() {
   return chooseFolder('shell')
 }
+let projectPicker
+function t3Projects() {
+  if (!book || waiting) return
+  projectPicker = dialogs.loading('T3 projects', 'Reading projects and worktrees…')
+  send({ op: 'projects' })
+}
+function showProjects({ locations, message }) {
+  const finish = projectPicker
+  projectPicker = undefined
+  if (!finish?.(message || (!locations?.length && 'No T3 projects found. Open a project folder first.')))
+    return
+  const open = new Map(book.sessions.map((s) => [s.root, s]))
+  if (session) open.set(session.root, session)
+  dialogs.choose(
+    'T3 projects',
+    locations.map(({ title, path, branch, worktree, count }) => {
+      const existing = open.get(path)
+      const name = worktree ? title + ' · ' + (branch || path.split('/').at(-1)) : title
+      const description = [label(path), count + (count === 1 ? ' conversation' : ' conversations')].join(
+        ' · ',
+      )
+      const select = existing
+        ? () => action('session', { id: existing.id })
+        : () => send({ op: 'open', folder: path, kind: 'agent' })
+      return {
+        ...item(
+          name,
+          worktree ? 'branch' : 'project',
+          select,
+          existing ? 'Resume' : 'Open',
+          '',
+          description,
+        ),
+        active: session && session.id === existing?.id,
+      }
+    }),
+  )
+}
 async function chooseFolder(kind) {
   if (!book || waiting) return
   if (!remote) {
@@ -133,10 +178,13 @@ function agentMessage(tile, m) {
       browse(m.url)
       break
     case 'image': {
-      if (images.size > 100) return
+      if (images.size >= 100 || waiting) return m.done(null)
       const ticket = uid()
       images.set(ticket, { id, done: m.done })
-      send({ op: 'image', id, ticket, path: filePath(m.path) })
+      if (!send({ op: 'image', id, ticket, path: filePath(m.path) })) {
+        images.delete(ticket)
+        m.done(null)
+      }
       break
     }
     case 'reveal':
@@ -336,7 +384,12 @@ function renderBook(message) {
   const reconnected = waiting
   waiting = false
   fatalMessage = ''
+  const oldSize = book?.font_size
   book = message.book
+  const fontSize = book.font_size ?? 14
+  if (oldSize !== fontSize) {
+    document.documentElement.style.setProperty('--reading-size', fontSize + 'px')
+  }
   mac = message.platform === 'macos'
   home = message.home
   remote = message.remote
@@ -361,6 +414,7 @@ function renderBook(message) {
     const p = book.panes[id]
     const t = tiles.get(id) || createTile(p)
     if (t.kind === 'agent') t.view.restore(p, message.sending?.includes(id), reconnected)
+    else t.view.setTextSize(fontSize)
     renderHead(t)
   }
   $('boot').hidden = true
@@ -369,12 +423,20 @@ function renderBook(message) {
   $('tabs').hidden = !session
   renderTabs()
   place(message.geometry)
+  refreshActivity()
   if (reconnected) {
     bounds()
     for (const t of tiles.values()) if (t.kind === 'shell') t.view.reconnect()
   }
   refreshStatus()
-  if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
+  if (requestFocus && requestFocus === active()) {
+    const target = requestFocus
+    requestFocus = undefined
+    if (!dialogs.active) {
+      if (target.request) target.view.review()
+      else focus()
+    }
+  } else if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
 }
 
 function place(map) {
@@ -384,6 +446,7 @@ function place(map) {
     const r = rects[id]
     t.root.hidden = !r
     if (!r) continue
+    t.unread = false
     styleRect(t.root, r)
     t.root.classList.toggle('narrow', r.w < 410)
     t.root.classList.toggle('tiny', r.w < 240)
@@ -415,6 +478,50 @@ function place(map) {
 function tabIndex(id) {
   return session.tabs.findIndex((t) => t.id === id)
 }
+function requests() {
+  return [...tiles.values()].filter((t) => t.request)
+}
+function showRequest(target) {
+  if (!target.request || !tiles.has(target.id)) return toast('That request is no longer pending.')
+  if (target === active()) return target.view.review()
+  requestFocus = target
+  setFocus(target.id)
+}
+function nextRequest() {
+  const waiting = requests()
+  if (!waiting.length) return toast('No pending agent requests.')
+  const next = waiting[(waiting.indexOf(active()) + 1) % waiting.length]
+  showRequest(next)
+}
+const badges = new Map()
+function tabActivity(tab) {
+  const members = allIds(tab.tree).map((id) => tiles.get(id))
+  const pending = members.find((t) => t?.request)
+  if (pending) return ['request', pending.request]
+  if (members.some((t) => t?.status === 'Failed')) return ['failed', 'Failed']
+  if (members.some((t) => t?.unread)) return ['done', 'New reply']
+  if (members.some((t) => t?.working)) return ['working', 'Working']
+  return ['', '']
+}
+function refreshActivity() {
+  // A status change must not replace tab controls during a drag or steal focus.
+  for (const tab of session?.tabs || []) {
+    const badge = badges.get(tab.id)
+    if (!badge) continue
+    const [state, label] = tabActivity(tab)
+    if (badge.dataset.state === state && badge.title === label) continue
+    badge.dataset.state = state
+    badge.title = label
+    badge.hidden = !state
+    badge.textContent = state === 'request' ? label : state === 'failed' ? '!' : ''
+    badge.setAttribute('aria-label', label)
+  }
+  const count = requests().filter((t) => t !== active()).length
+  const button = $('requests')
+  button.hidden = !count
+  const text = count + (count === 1 ? ' request' : ' requests')
+  if (button.textContent !== text) button.textContent = text
+}
 function renderTabs() {
   const key = JSON.stringify([
     session?.id,
@@ -425,6 +532,7 @@ function renderTabs() {
   tabKey = key
   const list = $('tabs-list')
   list.replaceChildren()
+  badges.clear()
   for (const tab of session?.tabs || []) {
     const active = currentTab.id === tab.id
     const node = el('div', 'tab')
@@ -436,6 +544,11 @@ function renderTabs() {
     node.append(icon(book.panes[tab.focus].kind), el('span', 'ellipsis', titleOf(tab)))
     const count = allIds(tab.tree).length
     if (count > 1) node.append(el('small', 'count', String(count)))
+    const badge = el('span', 'tab-activity')
+    badge.setAttribute('role', 'status')
+    badge.hidden = true
+    badges.set(tab.id, badge)
+    node.append(badge)
     node.append(
       button('close', count > 1 ? 'Close focused pane' : 'Close tab', () =>
         action('close', { id: tab.focus }),
@@ -445,7 +558,22 @@ function renderTabs() {
       if (!e.target.closest('button')) action('tab', { id: tab.id })
     }
     node.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ') action('tab', { id: tab.id })
+      if (e.target !== node) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        action('tab', { id: tab.id })
+      } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault()
+        const target =
+          e.key === 'Home'
+            ? list.firstElementChild
+            : e.key === 'End'
+              ? list.lastElementChild
+              : e.key === 'ArrowLeft'
+                ? node.previousElementSibling || list.lastElementChild
+                : node.nextElementSibling || list.firstElementChild
+        target?.focus()
+      }
     }
     node.ondblclick = () => rename(false, tab)
     node.oncontextmenu = (e) => {
@@ -622,6 +750,7 @@ async function rename(project, tab = currentTab) {
 function sessions() {
   dialogs.choose('Sessions', [
     item('Open project folder…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O'),
+    item('T3 projects and worktrees…', 'project', t3Projects, 'Ctrl B  D'),
     item('New session in this folder', 'plus', openShellInProject),
     ...book.sessions.map((s) => ({
       ...item(
@@ -630,7 +759,11 @@ function sessions() {
         () => action('session', { id: s.id }),
         '',
         'Workspaces',
-        label(s.root) + ' · ' + s.tabs.length + ' tabs',
+        [
+          label(s.root),
+          s.tabs.length + (s.tabs.length === 1 ? ' tab' : ' tabs'),
+          ...new Set(s.tabs.map((t) => tabActivity(t)[1]).filter(Boolean)),
+        ].join(' · '),
       ),
       active: session?.id === s.id,
     })),
@@ -764,10 +897,37 @@ function splitMenu() {
     paneItems(active()).filter((i) => i && /on the right|below/.test(i.name)),
   )
 }
+function textControls() {
+  const mod = mac ? '⌘' : 'Ctrl '
+  const change = (delta) => () => action('textSize', { delta })
+  return [
+    item('Increase text size', 'plus', change(1), mod + '+', 'Text size'),
+    item('Decrease text size', 'minus', change(-1), mod + '−'),
+    item(
+      'Reset text size',
+      'back',
+      change(0),
+      mod + '0',
+      '',
+      'Current size ' + (book.font_size ?? 14) + ' px',
+    ),
+  ]
+}
 function palette() {
   dialogs.choose('Commands', [
     item('Open a project…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O', 'Workspace'),
+    item('T3 projects and worktrees…', 'project', t3Projects, 'Ctrl B  D'),
     item('Switch sessions…', 'project', sessions, 'Ctrl B  W'),
+    ...requests().map((t) =>
+      item(
+        t.request + ' · ' + book.panes[t.id].title,
+        'agent',
+        () => showRequest(t),
+        '',
+        'Agent requests',
+        label(book.panes[t.id].folder),
+      ),
+    ),
     item('Keyboard shortcuts', 'keys', guide, 'Ctrl B  ?'),
     ...(session
       ? [...tabItems(), ...paneItems(active())]
@@ -775,6 +935,7 @@ function palette() {
           item('Shell in home folder', 'shell', openHome),
           book.closed.length && item('Restore a closed pane', 'history', closedPanes),
         ]),
+    ...textControls(),
     ...book.sessions.map((s) =>
       item(
         'Switch to ' + s.name,
@@ -811,6 +972,9 @@ function guide() {
     ),
     item('Open the command palette', 'list', palette, mac ? '⌘⇧P' : 'Ctrl Shift P'),
     item('Switch session', 'folder', sessions, 'Ctrl B  W'),
+    item('T3 projects and worktrees', 'project', t3Projects, 'Ctrl B  D'),
+    item('Next agent request', 'agent', nextRequest, 'Ctrl B  I'),
+    ...textControls(),
     ...['left', 'down', 'up', 'right'].map((edge, i) =>
       item(
         'Focus ' + edge,
@@ -845,15 +1009,24 @@ let commandHandlers = {
   keys: guide,
 }
 $('choose-project').onclick = openFolder
+$('t3-projects').onclick = t3Projects
 $('home-shell').onclick = openHome
 $('recover').onclick = closedPanes
+$('requests').onclick = nextRequest
 $('tabs-end').append(
   button('plus', 'Add tab', (e) => dialogs.choose('New tab', tabItems(), coords(e))),
   button('down', 'Switch tabs', (e) =>
     dialogs.choose(
       'Tabs',
       session.tabs.map((t) => ({
-        ...item(titleOf(t), book.panes[t.focus].kind, () => action('tab', { id: t.id })),
+        ...item(
+          titleOf(t),
+          book.panes[t.focus].kind,
+          () => action('tab', { id: t.id }),
+          '',
+          '',
+          tabActivity(t)[1],
+        ),
         active: t.id === session.active,
       })),
       coords(e),
@@ -921,6 +1094,8 @@ function handlePrefix(e, k) {
       a: () => (active()?.kind === 'shell' ? opposite() : add('agent', 'split')),
       z: () => action('zoom'),
       w: sessions,
+      d: t3Projects,
+      i: nextRequest,
       '-': () => add('shell', e.shiftKey ? 'split' : 'below'),
       _: () => add('shell', 'split'),
       '|': () => add('shell', 'split'),
@@ -942,9 +1117,10 @@ function handlePrefix(e, k) {
   return true
 }
 function keyAction(e, predict = false) {
+  if (composing(e)) return false
+  if (!predict && !prefix && !repeat && editShortcut(e, mac)) return true
   const k = e.key.toLowerCase()
   if (dialogs.active) return predict || dialogs.key(e)
-  if (e.isComposing) return false
   if (prefix || repeat) return predict || handlePrefix(e, k)
   const invoke = (fn) => {
     if (!predict) fn()
@@ -953,6 +1129,11 @@ function keyAction(e, predict = false) {
   if (e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'b') return invoke(prefixMode)
   if (e.ctrlKey && k === 'tab')
     return invoke(() => action('cycle', { tabs: true, delta: e.shiftKey ? -1 : 1 }))
+  if (!e.altKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
+    if (k === '+' || k === '=') return invoke(() => action('textSize', { delta: 1 }))
+    if (k === '-') return invoke(() => action('textSize', { delta: -1 }))
+    if (k === '0') return invoke(() => action('textSize', { delta: 0 }))
+  }
   if ((mac ? e.metaKey : e.altKey) && /^[1-9]$/.test(k)) {
     return invoke(() => {
       const tab = session?.tabs[Number(k) - 1]
@@ -983,6 +1164,8 @@ function reserved(e) {
   if (e.type === 'keyup') return false
   return keyAction(e, true)
 }
+installEditing()
+window.addEventListener('keypress', commitCharacter, true)
 window.addEventListener(
   'keydown',
   (e) => {
@@ -1000,6 +1183,8 @@ function receive(event) {
   switch (event.op) {
     case 'book':
       return renderBook(event)
+    case 'projects':
+      return showProjects(event)
     case 'geometry':
       return place(event.geometry)
     case 'notice':
@@ -1020,7 +1205,19 @@ function receive(event) {
       if (t?.kind !== 'agent') break
       if (event.data.kind === 'state' || event.data.kind === 'offline') {
         t.status = event.data.status || 'Offline'
+        const prompt = event.data.pending?.[0]
+        t.request = prompt
+          ? prompt.type === 'question'
+            ? 'Question'
+            : prompt.type === 'private'
+              ? 'Private'
+              : 'Review'
+          : ''
+        if (event.data.ready && t.working && !event.data.working && t.root.hidden && t.status === 'Done')
+          t.unread = true
+        if (event.data.ready || event.data.kind === 'offline') t.working = !!event.data.working
         renderHead(t)
+        refreshActivity()
       }
       t.view.receive(event.data)
       refreshStatus()
@@ -1069,6 +1266,9 @@ window.__native = (channel, value) => {
   }
   if (channel === 'stopped') {
     pasteTarget = null
+    projectPicker = undefined
+    for (const pending of images.values()) pending.done(null)
+    images.clear()
     $('boot').hidden = true
     waiting = true
     partial = ''

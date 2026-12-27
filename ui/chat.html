@@ -15,30 +15,39 @@
     Shell
   </button>
 </header>
-<main id="scroll">
-  <section id="empty">
-    <div class="glyph">
-      <svg viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8 0h7M15 4v6m-3-3h6" /></svg>
+<div id="timeline">
+  <main id="scroll">
+    <section id="empty">
+      <div class="glyph">
+        <svg viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8 0h7M15 4v6m-3-3h6" /></svg>
+      </div>
+      <h1 id="heading">Connecting to T3 Code…</h1>
+      <div id="hint"></div>
+      <button id="register" hidden>Add this folder to T3</button>
+      <section id="suggestions"></section>
+    </section>
+    <div id="transcript" hidden>
+      <button id="older">Load earlier messages</button>
+      <div id="rows"></div>
+      <div id="activity"></div>
     </div>
-    <h1 id="heading">Connecting to T3 Code…</h1>
-    <div id="hint"></div>
-    <button id="register" hidden>Add this folder to T3</button>
-    <section id="suggestions"></section>
-  </section>
-  <div id="transcript" hidden>
-    <button id="older">Load earlier messages</button>
-    <div id="rows"></div>
-    <div id="activity"></div>
-  </div>
-</main>
+  </main>
+  <button id="latest" hidden>↓ Latest</button>
+</div>
 <aside id="history" hidden>
   <input
     type="search"
     id="find"
+    maxlength="256"
     placeholder="Find a thread in this checkout"
     aria-label="Find a thread"
   />
-  <div id="matches"></div>
+  <div id="matches" aria-label="Conversations"></div>
+  <nav id="history-nav" hidden aria-label="History pages">
+    <button id="previous-page">Previous</button>
+    <small id="history-count" aria-live="polite"></small>
+    <button id="next-page">Next</button>
+  </nav>
 </aside>
 <footer>
   <div id="notice" hidden></div>
@@ -47,9 +56,9 @@
     <button id="reviewed">I checked History</button>
   </div>
   <div id="storage" hidden></div>
-  <div id="review" hidden></div>
-  <div id="queue" hidden></div>
-  <div id="tasks" hidden></div>
+  <div id="review" tabindex="-1" role="region" aria-label="Agent request" hidden></div>
+  <div id="queue" role="region" aria-label="Queued messages" hidden></div>
+  <div id="tasks" role="region" aria-label="Delegated tasks" hidden></div>
   <div id="model-options" hidden></div>
   <div id="composer">
     <textarea
@@ -75,7 +84,8 @@
   </div>
   <div class="under">
     <span id="status">Starting…</span><span class="space"></span
-    ><button id="delegate" hidden>Delegate</button><button id="steer" hidden>Steer</button
+    ><button id="delegate" title="Send the draft to a child in this checkout" hidden>Delegate</button
+    ><button id="steer" title="Send the draft to the running turn" hidden>Steer</button
     ><span id="keys">Shift Enter for a new line</span>
   </div>
 </footer>

@@ -1,11 +1,15 @@
 // One process per app, one authenticated T3 connection, independent thread subscriptions.
 // Only the native host may open/close a pane or choose the folder.
 import { createInterface } from 'node:readline'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { desktopJson } from './desktop.ts'
 import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
+import { inspectable, itemBody, preview } from './t3/detail.ts'
+import { FrameEncoder, type DisplayRow } from './t3/frames.ts'
 import { available, status, isWorking } from './t3/state.ts'
-import type { Selection, Runtime, Interaction, Decision } from './t3/types.ts'
+import type { Selection, Runtime, Interaction, Decision, Item } from './t3/types.ts'
 
 import {
   bindFolder,
@@ -35,6 +39,10 @@ type Action = {
   runtime: Runtime
   nonce: string
   item: string
+  page?: number
+  ticket?: string
+  target?: string
+  revision?: string
 }
 type Pane = {
   id: string
@@ -47,15 +55,41 @@ type Pane = {
   client?: T3
   timer?: NodeJS.Timeout
   busy?: boolean
+  frames?: FrameEncoder
 }
 const panes = new Map<string, Pane>()
+// A timeline replaces items by identity. History rows need projecting only
+// once, even while a later reply changes on every update.
+const projected = new WeakMap<Item, DisplayRow>()
+const revision = (text?: string) =>
+  createHash('sha256')
+    .update(text ?? '')
+    .digest('hex')
 let live: T3 | undefined,
   socket: Connection | undefined,
   connecting = false,
   closing = false
 let retry: NodeJS.Timeout | undefined
+// Closing the last pane can race an in-progress CLI grant. Let pending
+// connections complete and release their grants before exiting the adapter.
+const opening = new Set<Promise<Connection>>()
+async function openConnection(readOnly = false) {
+  const task = Connection.connect({ ...localOptions(), readOnly })
+  opening.add(task)
+  try {
+    const rpc = await task
+    if (closing) {
+      await rpc.close()
+      throw Error('Workspace closed.')
+    }
+    return rpc
+  } finally {
+    opening.delete(task)
+  }
+}
+let browsing: Connection | undefined
 function emit(p: Pane, payload: object) {
-  if (panes.get(p.id) === p) process.stdout.write(JSON.stringify({ id: p.id, ...payload }) + '\n')
+  if (panes.get(p.id) === p) process.stdout.write(desktopJson({ id: p.id, ...payload }) + '\n')
 }
 function snapshot(p: Pane) {
   const c = p.client
@@ -67,19 +101,7 @@ function snapshot(p: Pane) {
     p.displayPath = path
     p.target = p.source?.path === path ? p.source : bindFolder(path)
   }
-  const history = project
-    ? d
-        .recent(project.id)
-        .filter((x) => (x.worktreePath ?? project.workspaceRoot) === path)
-        .slice(0, 100)
-        .map((x) => ({
-          id: x.id,
-          title: x.title,
-          status: status(x),
-          model: x.modelSelection.model,
-          updated: x.updatedAt,
-        }))
-    : []
+  const { history, total } = d.historyPage(project, path, p.thread)
   const providers = d.providers(draft.projectId, path).map((x) => ({
     id: x.instanceId,
     name: x.displayName || x.instanceId,
@@ -94,62 +116,62 @@ function snapshot(p: Pane) {
       options: m.capabilities?.optionDescriptors,
     })),
   }))
-  const rows = v?.rows
-    .filter((r) => v.visible(r))
-    .map((r) => {
-      const {
-        id,
-        type,
-        status,
-        title,
-        text,
-        markdown,
-        message,
-        steps,
-        fileName,
-        diffStr,
-        description,
-        toolName,
-        childThreadId,
-        targetThreadId,
-        outputOmitted,
-        attachments,
-        exitCode,
-        additions,
-        deletions,
-        streaming,
-        phase,
-        progress,
-      } = r
-      const format = (s: unknown) => (typeof s === 'string' ? s : JSON.stringify(s, null, 2))
-      return {
-        id,
-        type,
-        status,
-        title,
-        text,
-        markdown,
-        message,
-        steps,
-        fileName,
-        diffStr: diffStr?.slice(0, 32000),
-        description,
-        toolName,
-        childThreadId,
-        targetThreadId,
-        attachments: attachments?.map((a) => a.name),
-        error: r.failure?.message,
-        outputOmitted,
-        exitCode,
-        additions,
-        deletions,
-        streaming,
-        phase,
-        progress,
-        input: format(r.input)?.slice(0, 8000),
-        output: format(r.output)?.slice(0, 16000),
-      }
-    })
+  const rows =
+    v?.rows
+      .filter((r) => v.visible(r))
+      .map((r) => {
+        const cached = projected.get(r)
+        if (cached) return cached
+        const {
+          id,
+          type,
+          status,
+          title,
+          text,
+          markdown,
+          message,
+          steps,
+          fileName,
+          description,
+          toolName,
+          childThreadId,
+          targetThreadId,
+          attachments,
+          exitCode,
+          additions,
+          deletions,
+          streaming,
+          phase,
+          progress,
+        } = r
+        const row = {
+          id,
+          type,
+          status,
+          title,
+          text,
+          markdown,
+          message,
+          steps,
+          fileName,
+          description,
+          toolName,
+          childThreadId,
+          targetThreadId,
+          attachments: attachments?.map((a) => a.name),
+          error: r.failure?.message,
+          exitCode,
+          additions,
+          deletions,
+          streaming,
+          phase,
+          progress,
+          ...preview(r),
+        }
+        projected.set(r, row)
+        return row
+      }) ?? []
+  const content = { rows, providers, history }
   const pending = v?.pending.map(({ request, row }) => {
     if (!row || !canAnswer(t, request, row))
       return { type: 'private', reason: request.responseCapability.reason }
@@ -173,33 +195,49 @@ function snapshot(p: Pane) {
       settingsRequired: row.options?.some((o) => o.scope === 'project'),
     }
   })
+  const active = v?.activeRun
   emit(p, {
     kind: 'state',
     path,
+    media:
+      t && v?.loaded && p.target
+        ? { path, canonical: p.target.canonical, identity: p.target.identity }
+        : null,
     unavailable: !p.target || (!p.thread && !p.source),
     project: project?.title ?? null,
     title: t?.title ?? (p.thread ? 'Loading…' : 'New agent'),
     status: t ? status(t) : p.thread ? 'Loading' : 'Draft',
     thread: p.thread ?? null,
     working: isWorking(t),
+    active: active && active.id === t?.activeRunId ? active.id : undefined,
+    canStartQueued: !!t && !active && !t.activeRunId && !!v?.loaded,
+    background: !!(t?.runningSubagentCount || t?.pendingBackgroundTasks?.length),
+    historyTotal: total,
     ready: !p.thread || !!(t && v?.loaded),
-    providers,
-    history,
+    ...(p.frames ? p.frames.encode(randomUUID(), content) : { ...content, framesAvailable: 1 }),
     selection: t?.modelSelection ?? draft.modelSelection,
     runtime: t?.runtimeMode ?? draft.runtimeMode,
     interaction: t?.interactionMode ?? draft.interactionMode,
-    rows,
     pending,
     older: !!(v?.cursor || v?.gap),
     version: socket?.server.version,
     changes: v?.turnCount ?? 0,
-    queued: v?.queued.map((run) => ({ id: run.id, text: v.queuedText(run) })),
+    queued: v?.queued.map((run) => ({
+      id: run.id,
+      text: v.queuedText(run),
+      revision: revision(v.queuedText(run)),
+      manual: v.queuedUserMessage(run),
+      held: run.queueHeld,
+      steering: !!run.steerWhenReadyRunId,
+      canSteer: !run.freshContext && run.outputSchema === undefined && !run.steerWhenReadyRunId,
+      model: run.modelSelection.model,
+    })),
     tasks: [...(v?.tasks.values() ?? [])].map((x) => ({
       id: x.childThreadId,
       title: x.title || x.prompt,
-      status: x.status,
+      status: x.parked && x.status === 'idle' ? 'waiting' : x.status,
       progress: x.progress,
-      result: x.result?.slice(0, 2000),
+      result: x.result?.slice(0, 2000).toWellFormed(),
     })),
     lastError: t?.lastError,
   })
@@ -208,11 +246,13 @@ function refresh(p: Pane) {
   if (!p.timer)
     p.timer = setTimeout(() => {
       p.timer = undefined
-      snapshot(p)
+      if (process.stdout.writableNeedDrain && panes.get(p.id) === p) refresh(p)
+      else snapshot(p)
     }, 70)
 }
 function attach(p: Pane) {
   if (!live || !socket) return
+  if (p.frames) p.frames = new FrameEncoder()
   p.client?.stop()
   const c = (p.client = new T3(socket, live.directory))
   c.onChange = () => refresh(p)
@@ -241,7 +281,7 @@ async function connect() {
   connecting = true
   clearTimeout(retry)
   try {
-    const rpc = (socket = await Connection.connect(localOptions()))
+    const rpc = (socket = await openConnection())
     const master = new T3(rpc)
     await master.start()
     if (closing) {
@@ -269,12 +309,14 @@ async function action(p: Pane, m: Action) {
     throw Error('The active conversation changed. Try again.')
   const accepting = m.kind === 'approve' && m.decision?.startsWith('accept')
   const delivering = ['send', 'steer', 'delegate'].includes(m.kind)
+  const releasing = ['promoteQueued', 'startQueued'].includes(m.kind)
   const configuring = ['model', 'mode', 'runtime'].includes(m.kind)
   if (
     accepting ||
     delivering ||
+    releasing ||
     configuring ||
-    ['register', 'catalog', 'fork', 'editQueued', 'interruptQueue', 'answer'].includes(m.kind)
+    ['register', 'catalog', 'fork', 'editQueued', 'answer'].includes(m.kind)
   ) {
     if (path !== m.checkout) throw Error('The checkout changed. Review the destination first.')
     const target = checkFolder(p.target, path)
@@ -289,7 +331,7 @@ async function action(p: Pane, m: Action) {
     await c.addProject(p.folder)
     return
   }
-  if (m.kind === 'catalog' || configuring || delivering) {
+  if (m.kind === 'catalog' || configuring || delivering || releasing) {
     if (!project) throw Error('Add this folder to T3 first.')
     const provider = c.directory
       .providers(project.id, path)
@@ -299,7 +341,7 @@ async function action(p: Pane, m: Action) {
     if (!available(provider)) throw Error('Choose an available provider and model.')
     if (
       t &&
-      delivering &&
+      (delivering || releasing) &&
       (t.runtimeMode !== m.runtime ||
         t.interactionMode !== m.interaction ||
         t.modelSelection.instanceId !== m.selection.instanceId ||
@@ -328,6 +370,13 @@ async function action(p: Pane, m: Action) {
     }
   }
   if (!t || !c.timeline?.loaded) throw Error('Waiting for this thread to load.')
+  if (['steer', 'delegate', 'stop', 'promoteQueued', 'startQueued'].includes(m.kind)) {
+    const active = c.timeline.activeRun?.id
+    if (active !== m.target || (t.activeRunId ?? undefined) !== m.target)
+      throw Error('The active turn changed. Review it before trying again.')
+    if (m.kind === 'startQueued' ? !!active : !active && m.kind !== 'stop')
+      throw Error('This action is unavailable for the current turn.')
+  }
   switch (m.kind) {
     case 'send':
     case 'steer':
@@ -357,19 +406,47 @@ async function action(p: Pane, m: Action) {
       await c.delegate(t, run, m.text, m.selection)
       break
     }
+    case 'item': {
+      const timeline = c.timeline
+      const original = timeline.rows.find((r) => r.id === m.item)
+      if (!original || !timeline.visible(original) || !inspectable(original))
+        throw Error('This result is no longer available here.')
+      const full = await c.item(t.id, original.id)
+      if (
+        !full ||
+        full.id !== original.id ||
+        full.type !== original.type ||
+        full.threadId !== original.threadId ||
+        c.timeline !== timeline ||
+        !timeline.rows.some((r) => r.id === original.id && timeline.visible(r))
+      )
+        throw Error('The history changed. Open the result again.')
+      emit(p, { kind: 'item', nonce: m.nonce, ...itemBody(full) })
+      break
+    }
     case 'diff': {
       if (!c.timeline.turnCount) throw Error('No checkpoint is available yet.')
       const diff = await c.diff(t.id, c.timeline.turnCount)
-      emit(p, { kind: 'diff', text: diff.slice(0, 1024 * 1024), truncated: diff.length > 1024 * 1024 })
+      emit(p, {
+        kind: 'diff',
+        nonce: m.nonce,
+        text: diff.slice(0, 1024 * 1024).toWellFormed(),
+        truncated: diff.length > 1024 * 1024,
+      })
       break
     }
     case 'editQueued':
-    case 'interruptQueue':
+    case 'promoteQueued':
+    case 'startQueued':
     case 'removeQueued': {
       const run = c.timeline.queued.find((x) => x.id === m.item)
-      if (!run) throw Error('That message is no longer queued.')
+      if (!run || !c.timeline.queuedUserMessage(run))
+        throw Error('That message is no longer available to manage.')
+      if (revision(c.timeline.queuedText(run)) !== m.revision)
+        throw Error('That queued message changed. Review it before trying again.')
       if (m.kind === 'removeQueued') await c.cancelQueue(t.id, run.id)
       else if (m.kind === 'editQueued') await c.editQueue(t.id, run.id, m.text)
+      else if (m.kind === 'promoteQueued') await c.promoteQueue(t.id, run.id, m.target!)
       else await c.startQueue(t.id, run.id)
       break
     }
@@ -404,9 +481,44 @@ async function action(p: Pane, m: Action) {
       throw Error('Unsupported action.')
   }
 }
+async function projectLocations() {
+  if (live) return live.directory.locations()
+  // A shell-only workspace has no persistent T3 connection. Never start
+  // a server or acquire operate permissions just to browse existing roots.
+  const rpc = (browsing = await openConnection(true))
+  const reader = new T3(rpc, undefined, true)
+  const timeout = setTimeout(() => void rpc.close(), 12_000)
+  try {
+    await reader.start()
+    return reader.directory.locations()
+  } finally {
+    clearTimeout(timeout)
+    reader.stop()
+    await rpc.close()
+    if (browsing === rpc) browsing = undefined
+  }
+}
+
 async function route(m: Action) {
+  if (m.kind === 'projects') {
+    const result = { kind: 'projects', ticket: m.ticket }
+    try {
+      const locations = await projectLocations()
+      process.stdout.write(desktopJson({ ...result, locations }) + '\n')
+    } catch (err) {
+      const message =
+        err instanceof ServerMissing
+          ? 'T3 Code is offline. Open an agent pane to connect or start the server.'
+          : 'Could not read T3 projects. Check the connection and try again.'
+      process.stdout.write(desktopJson({ ...result, message }) + '\n')
+    }
+    return
+  }
   if (m.kind === 'sync') {
-    for (const p of panes.values()) snapshot(p)
+    for (const p of panes.values()) {
+      if (p.frames) p.frames = new FrameEncoder()
+      snapshot(p)
+    }
     if (!live) void connect()
     return
   }
@@ -431,6 +543,36 @@ async function route(m: Action) {
     return
   }
   if (!last) return
+  if (m.kind === 'stream') {
+    last.frames = new FrameEncoder()
+    snapshot(last)
+    return
+  }
+  if (m.kind === 'historyPage') {
+    // This reads our current directory snapshot. A lookup can run while a
+    // submission is in flight and must never complete that submission.
+    const directory = last.client?.directory
+    const destination = directory && context(directory, last)
+    if (
+      !live ||
+      !directory ||
+      !destination ||
+      destination.path !== m.checkout ||
+      (m.thread ?? undefined) !== last.thread ||
+      typeof m.text !== 'string' ||
+      m.text.length > 256 ||
+      !Number.isSafeInteger(m.page)
+    ) {
+      emit(last, { kind: 'historyResult', nonce: m.nonce, stale: true })
+    } else {
+      emit(last, {
+        kind: 'historyResult',
+        nonce: m.nonce,
+        ...directory.historyPage(destination.project, destination.path, last.thread, m.text, m.page),
+      })
+    }
+    return
+  }
   if (m.kind === 'startServer' && !live) {
     try {
       await startServer(localOptions(), last.folder)
@@ -479,11 +621,16 @@ lines.on('line', (line) => {
   }
 })
 async function shutdown() {
+  if (closing) return
   closing = true
   clearTimeout(retry)
   live?.stop()
   for (const p of panes.values()) p.client?.stop()
-  await socket?.close()
+  await Promise.allSettled([
+    socket?.close(),
+    browsing?.close(),
+    ...[...opening].map(async (p) => (await p).close()),
+  ])
   process.exit(0)
 }
 lines.on('close', shutdown)

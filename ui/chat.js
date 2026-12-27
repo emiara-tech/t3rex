@@ -1,5 +1,9 @@
 import { markdown } from './markdown.js'
+import { onReturn } from './keyboard.js'
+import { resetEditing } from './editing.js'
+import { threadHistory } from './history.js'
 import { DraftBuffer } from '../src/draft.ts'
+import { decodeFrame } from '../src/t3/frames.ts'
 import { runtimeNames as modes, initialMode, supportedMode, validOptions } from '../src/t3/policy.ts'
 import template from './chat.html'
 import style from './chat.css'
@@ -36,10 +40,10 @@ export function createAgent(host, initial, post, dialogs, remote) {
     runtime,
     interaction,
     pending,
+    requestingFrames = false,
     online = false,
     modelKey = '',
     optionsKey = '',
-    listKey = '',
     loadingOlder = false
   let prefs = initial.preferences
   edit.value = initial.draft
@@ -102,11 +106,13 @@ export function createAgent(host, initial, post, dialogs, remote) {
     $('send').disabled = !canSend
     $('send').textContent = state?.working ? '↗' : '↑'
     $('send').title = state?.working ? 'Queue after the current turn' : 'Send message'
+    $('send').setAttribute('aria-label', $('send').title)
     for (const id of ['stop', 'delegate', 'steer']) {
-      $(id).hidden = !state?.working
-      $(id).disabled = id === 'stop' ? !ready : !canSend
+      const visible = state?.active || (id === 'stop' && state?.background)
+      $(id).hidden = !visible
+      $(id).disabled = !visible || (id === 'stop' ? !ready : !canSend)
     }
-    $('keys').hidden = !!state?.working
+    $('keys').hidden = !!state?.active
     $('recent').disabled = !state
     if (!state) {
       for (const id of ['model', 'mode', 'runtime']) $(id).hidden = true
@@ -117,6 +123,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
     for (const control of $('model-options').querySelectorAll('select,input,button'))
       control.disabled = !ready || !!state?.working
     for (const control of $('review').querySelectorAll('button')) control.disabled = !ready
+    for (const control of $('queue').querySelectorAll('button'))
+      control.disabled = !ready || (control.classList.contains('release') && !!issue)
     $('register').disabled = !online || !!pending || !!state?.unavailable
     $('status').textContent = !online
       ? 'Disconnected'
@@ -132,12 +140,19 @@ export function createAgent(host, initial, post, dialogs, remote) {
     const nonce = crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()
     const text = edit.value
     pending = { nonce, kind, text }
+    if (kind === 'item' || kind === 'diff') {
+      pending.inspect = dialogs.inspect(
+        kind === 'item' ? 'Activity details' : 'Changes in this conversation',
+        (text) => post({ kind: 'copy', text }),
+      )
+    }
     $('notice').hidden = true
     if (kind === 'older') loadingOlder = true
     const message = {
       kind,
       nonce,
       thread: state.thread,
+      target: state.active,
       checkout: state.path,
       selection,
       runtime,
@@ -151,6 +166,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
   }
   function forward(message) {
     if (!post(message)) {
+      pending?.inspect?.()
       pending = null
       loadingOlder = false
       notice('The request did not reach the workspace. Your draft is still here.')
@@ -161,6 +177,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
       const start = edit.selectionStart,
         end = edit.selectionEnd
       const appending = edit.value && draft.value.startsWith(edit.value)
+      resetEditing(edit)
       edit.value = draft.value
       if (appending) edit.setSelectionRange(start, end)
       resize()
@@ -400,49 +417,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     changed('runtime')
   }
 
-  function renderHistory() {
-    const query = $('find').value.trim().toLowerCase()
-    const list = state.history.filter((x) => x.id !== state.thread)
-    function row(x) {
-      const b = button('', () => openThread(x.id))
-      b.className = 'thread'
-      b.title = x.title + ' · ' + x.model
-      b.append(
-        node('span', x.title),
-        node('small', ['Working', 'Review', 'Question'].includes(x.status) ? x.status : x.model),
-      )
-      return b
-    }
-    $('suggestions').replaceChildren(
-      ...(list.length ? [node('div', 'Resume in a tab', 'label'), ...list.slice(0, 4).map(row)] : []),
-    )
-    const result = list.filter((x) => (x.title + ' ' + x.model).toLowerCase().includes(query))
-    $('matches').replaceChildren(
-      ...(result.length ? result.map(row) : [node('p', 'No matching threads in this checkout.')]),
-    )
-  }
-  $('recent').onclick = () => {
-    if (!state) return
-    $('history').hidden = !$('history').hidden
-    if (!$('history').hidden) {
-      $('find').value = ''
-      renderHistory()
-      $('find').focus()
-    }
-  }
-  $('find').oninput = renderHistory
-  $('find').onkeydown = (e) => {
-    if (e.key === 'Enter') $('matches').querySelector('button')?.click()
-  }
-  root.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      $('history').hidden = true
-      edit.focus()
-    }
-  })
-  root.addEventListener('mousedown', (e) => {
-    if (!e.target.closest('#history,#recent')) $('history').hidden = true
-  })
+  const history = threadHistory(root, post, openThread)
 
   function renderRow(row, previous, selected) {
     switch (row.type) {
@@ -492,6 +467,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
                 row.fileName ||
                 row.toolName ||
                 row.description ||
+                (row.type === 'command_execution' && row.input?.split('\n', 1)[0].slice(0, 160)) ||
                 row.type.replaceAll('_', ' ')),
           ),
         )
@@ -501,7 +477,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
           row.output,
           row.text,
           row.error,
-          row.outputOmitted ? 'Full output available in T3 Code.' : '',
+          row.outputExpired ? 'Result removed from T3 history.' : '',
         ]
           .filter(Boolean)
           .join('\n')
@@ -524,6 +500,11 @@ export function createAgent(host, initial, post, dialogs, remote) {
           detail.append(pre)
         }
         if (row.exitCode != null) detail.append(node('small', 'Exit ' + row.exitCode))
+        if (row.more) {
+          const more = button('View details', () => dispatch('item', { item: row.id }))
+          more.className = 'inspect'
+          detail.append(more)
+        }
         return detail
       }
     }
@@ -552,7 +533,9 @@ export function createAgent(host, initial, post, dialogs, remote) {
       const range = new Range()
       range.setStart(selected.startContainer, selected.startOffset)
       range.setEnd(selected.endContainer, selected.endOffset)
-      return range
+      // WebKit also reports a non-collapsed range around a focused textarea,
+      // even for an empty caret. It must not pause a growing reply.
+      return range.intersectsNode($('rows')) ? range : null
     }
     // Earlier WebKit versions expose only the boundary around the host.
     if (
@@ -565,19 +548,41 @@ export function createAgent(host, initial, post, dialogs, remote) {
     }
     return null
   }
-  let deferred = false
+  let deferred = false,
+    following = true
+  const atEnd = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 48
+  const trackScroll = () => {
+    if (!scroll.clientHeight) return
+    following = atEnd()
+    $('latest').hidden = !state?.thread || following
+  }
+  function latest() {
+    scroll.scrollTop = scroll.scrollHeight
+    trackScroll()
+  }
+  $('latest').onclick = latest
+  scroll.onscroll = trackScroll
+  // Images, a growing composer and pane resizes can change the viewport
+  // independently of a reply. Keep following only while reading the end.
+  const watch = new ResizeObserver(() => {
+    if (!scroll.clientHeight) return
+    if (following && !loadingOlder && !selectedRange()) latest()
+    else trackScroll()
+  })
+  watch.observe(scroll)
+  watch.observe($('transcript'))
   function renderMessages() {
     const selecting = selectedRange()
     deferred = false
-    const stick = !selecting && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 85
+    const stick = !selecting && following
     const oldHeight = scroll.scrollHeight
     const rows = $('rows'),
       ids = new Set()
     let before = rows.firstChild
     for (const r of state.rows || []) {
       ids.add(r.id)
-      const signature = JSON.stringify(r)
       let prev = cache.get(r.id)
+      const signature = prev?.row === r && prev.signature ? prev.signature : JSON.stringify(r)
       if (!prev || prev.signature !== signature) {
         // Keep a selected range in an actively changing paragraph until selection ends.
         const selected = prev?.el && selecting?.intersectsNode(prev.el)
@@ -593,9 +598,9 @@ export function createAgent(host, initial, post, dialogs, remote) {
           prev?.el?.remove()
         }
         if (selected) deferred = true
-        prev = { el, signature: selected ? null : signature }
+        prev = { el, row: r, signature: selected ? null : signature }
         cache.set(r.id, prev)
-      }
+      } else prev.row = r
       if (!prev.el) continue
       if (before !== prev.el) rows.insertBefore(prev.el, before)
       before = prev.el.nextSibling
@@ -625,20 +630,50 @@ export function createAgent(host, initial, post, dialogs, remote) {
         }),
       )
     }
-    const nextQueue = JSON.stringify(state.queued)
+    const nextQueue = JSON.stringify([state.queued, state.active, state.canStartQueued])
     if (nextQueue !== queueKey) {
       queueKey = nextQueue
       $('queue').hidden = !state.queued?.length
       $('queue').replaceChildren(
         ...(state.queued || []).map((q) => {
           const row = node('div')
+          const label = q.held ? 'Paused' : q.steering ? 'Steering' : 'Queued'
+          const summary = node('span', label + '  ·  ' + (q.text || 'Message'))
+          summary.title = q.model + '\n' + (q.text || '')
+          row.append(summary)
+          if (!q.manual) return row
+          const target = state.active
+          const item = { item: q.id, revision: q.revision, target }
+          if (state.canStartQueued || (target && q.canSteer)) {
+            const release = button(target ? 'Send now' : 'Start', async () => {
+              const delivery = {
+                ...item,
+                thread: state.thread,
+                selection,
+                runtime,
+                interaction,
+                checkout: state.path,
+              }
+              if (
+                target &&
+                !(await dialogs.confirm(
+                  'Send this message now?',
+                  'T3 will try to steer the current turn. This may interrupt active work.\n\n' + q.text,
+                  'Send now',
+                ))
+              )
+                return
+              dispatch(target ? 'promoteQueued' : 'startQueued', delivery)
+            })
+            release.className = 'release'
+            row.append(release)
+          }
           row.append(
-            node('span', 'Queued  ·  ' + (q.text || 'Message')),
             button('Edit', async () => {
               const text = await dialogs.edit('Edit queued message', q.text || '', true)
-              if (text?.trim()) dispatch('editQueued', { item: q.id, text })
+              if (text?.trim() && text !== q.text) dispatch('editQueued', { ...item, text })
             }),
-            button('Cancel', () => dispatch('removeQueued', { item: q.id })),
+            button('Cancel', () => dispatch('removeQueued', item)),
           )
           return row
         }),
@@ -647,7 +682,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
     if (loadingOlder && scroll.scrollHeight > oldHeight) {
       scroll.scrollTop += scroll.scrollHeight - oldHeight
       loadingOlder = false
-    } else if (stick) scroll.scrollTop = scroll.scrollHeight
+    } else if (stick) latest()
+    trackScroll()
   }
   function review() {
     const panel = $('review'),
@@ -780,24 +816,25 @@ export function createAgent(host, initial, post, dialogs, remote) {
       syncDraft()
     }
   }
-  edit.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.altKey) {
+  onReturn(edit, (e) => {
+    if (!e.shiftKey && !e.altKey) {
       e.preventDefault()
       if (!$('send').disabled) dispatch('send')
     }
-  }
+  })
   for (const kind of ['send', 'register', 'steer', 'delegate', 'fork', 'older'])
     $(kind).onclick = () => dispatch(kind)
   $('stop').onclick = () => {
+    const target = state.active
     dialogs.confirm('Stop this turn?', 'T3 will also stop its delegated work.', 'Stop').then((yes) => {
-      if (yes) dispatch('stop')
+      if (yes) dispatch('stop', { target })
     })
   }
   $('shell').onclick = () => post({ kind: 'shell' })
   $('diff').onclick = () => dispatch('diff')
   const receive = (m) => {
-    if (m.kind === 'diff') {
-      dialogs.diff(m.text, m.truncated)
+    if (m.kind === 'diff' || m.kind === 'item') {
+      if (pending?.nonce === m.nonce) pending.inspect?.({ ...m, diff: m.kind === 'diff' || m.diff })
       return
     }
     if (m.kind === 'focus') {
@@ -805,17 +842,22 @@ export function createAgent(host, initial, post, dialogs, remote) {
       return
     }
     if (m.kind === 'insert') {
+      resetEditing(edit)
       edit.value += (edit.value ? '\n\n' : '') + m.text
       edit.oninput()
       edit.focus()
       return
     }
+    if (m.kind === 'historyResult') return history.receive(m)
     if (m.kind === 'history') {
       $('recent').click()
       return
     }
     if (m.kind === 'offline') {
       online = false
+      if (state) history.update(state, false)
+      requestingFrames = false
+      pending?.inspect?.()
       pending = afterSave = null
       loadingOlder = false
       if (!state || !state.thread) {
@@ -831,6 +873,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     if (m.kind === 'ok' || m.kind === 'error') {
       if (m.kind === 'error') notice(m.message)
       if (pending && m.nonce === pending.nonce) {
+        if (m.kind === 'error') pending.inspect?.()
         if (m.kind === 'error' && state.thread) {
           selection = state.selection
           runtime = state.runtime
@@ -844,7 +887,19 @@ export function createAgent(host, initial, post, dialogs, remote) {
       return
     }
     if (m.kind !== 'state') return
+    if (m.frame) {
+      const content = decodeFrame(state, m)
+      if (!content) {
+        if (!requestingFrames) requestingFrames = post({ kind: 'stream' })
+        return
+      }
+      m = { ...m, ...content, change: undefined }
+      requestingFrames = false
+    } else if (m.framesAvailable === 1 && !requestingFrames) {
+      requestingFrames = post({ kind: 'stream' })
+    }
     const fresh = !state || m.thread !== state.thread
+    if (fresh) following = true
     if (!online) $('notice').hidden = true
     online = true
     state = m
@@ -873,11 +928,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     $('fork').hidden = !m.thread
     $('transcript').hidden = !m.thread
     $('empty').hidden = !!m.thread
-    const list = JSON.stringify(m.history)
-    if (list !== listKey || fresh) {
-      renderHistory()
-      listKey = list
-    }
+    history.update(m, true)
     renderModels()
     renderOptions()
     review()
@@ -899,6 +950,12 @@ export function createAgent(host, initial, post, dialogs, remote) {
     history() {
       $('recent').click()
     },
+    review() {
+      const review = $('review')
+      // Jumping to a card must never preselect an approval.
+      review.focus({ preventScroll: true })
+      review.scrollIntoView({ block: 'nearest' })
+    },
     draft,
     detach() {
       detached = true
@@ -917,6 +974,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
       syncDraft()
     },
     dispose() {
+      history.dispose()
+      watch.disconnect()
       document.removeEventListener('selectionchange', onSelection)
     },
   }

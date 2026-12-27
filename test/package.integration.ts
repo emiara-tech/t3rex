@@ -12,6 +12,15 @@ import { stopShell } from './fixtures/shell.ts'
 
 type Pane = { id: string; kind: string; draft: string; folder: string; thread?: string }
 const mac = process.platform === 'darwin'
+const wayland = process.env.T3REX_TEST_WAYLAND === '1'
+
+function waylandFocused(pid: number) {
+  type Window = { pid?: number; focused?: boolean; nodes?: Window[] }
+  const tree = execFileSync('swaymsg', ['-t', 'get_tree', '-r'], { encoding: 'utf8', timeout: 3000 })
+  const focused = (w: Window): boolean =>
+    (w.pid === pid && w.focused === true) || !!w.nodes?.some(focused)
+  return focused(JSON.parse(tree))
+}
 
 test(
   'an unmodified release opens a project and accepts an unsent shell handoff',
@@ -23,6 +32,12 @@ test(
     if (mac) {
       assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Use a disposable macOS runner.')
       assert.equal(process.env.RUNNER_OS, 'macOS')
+    } else if (wayland) {
+      assert.equal(process.env.DISPLAY, undefined)
+      assert.equal(process.env.GDK_BACKEND, 'wayland')
+      assert.match(process.env.XDG_RUNTIME_DIR!, /^\/tmp\/t3rex-wayland-\w+$/)
+      assert.equal(dirname(process.env.SWAYSOCK!), process.env.XDG_RUNTIME_DIR)
+      assert.match(process.env.WAYLAND_DISPLAY!, /^wayland-\d+$/)
     } else assert.equal(process.env.T3REX_TEST_XVFB, '1', 'Use pnpm run test:package under Xvfb.')
     const { t3, cwd, options, close } = await isolated()
     const root = dirname(cwd),
@@ -52,7 +67,9 @@ test(
       shell,
       [
         '#!/bin/sh',
-        'printf "local context" | agent --below "Package check"',
+        'if mkdir "$HOME/first-shell" 2>/dev/null; then',
+        '  printf "local context" | agent --below "Package check"',
+        'fi',
         'exec /bin/bash --noprofile --norc -i',
       ].join('\n') + '\n',
       { mode: 0o700 },
@@ -81,6 +98,7 @@ test(
     const display = Object.fromEntries(
       [
         'DISPLAY',
+        'WAYLAND_DISPLAY',
         'XAUTHORITY',
         'DBUS_SESSION_BUS_ADDRESS',
         'XDG_RUNTIME_DIR',
@@ -127,7 +145,53 @@ test(
       assert.ok(!draft?.thread)
       assert.ok(both.every((p) => p.folder === cwd))
       assert.equal(t3.directory.threads.size, 0)
-      if (!mac) {
+      const edited = () =>
+        until('typing into the new agent draft', async () =>
+          (await panes()).some((p) => p.id === draft.id && p.draft.includes('refine')),
+        )
+      if (wayland) {
+        const type = (...args: string[]) => {
+          assert.ok(waylandFocused(app!.pid!), 'The test window lost focus')
+          execFileSync('wtype', args, { timeout: 5000 })
+        }
+        await until('Wayland focus', () => waylandFocused(app!.pid!))
+        // wtype adds a virtual keyboard for each invocation. Let the seat
+        // announce its keymap before sending text or the first modifier.
+        type('-s', '600', '-d', '35', 'refine')
+        await edited()
+        execFileSync('wl-copy', ['pasted β'], { stdio: 'ignore', timeout: 5000 })
+        type('-s', '200', '-M', 'ctrl', '-s', '80', '-k', 'v', '-m', 'ctrl')
+        await until('Wayland clipboard to the agent draft', async () =>
+          (await panes()).some((p) => p.id === draft.id && p.draft.includes('pasted β')),
+        )
+        type('-s', '200', '-M', 'ctrl', '-s', '80', '-k', 'b', '-m', 'ctrl', '-s', '80', '-k', 'e')
+        await until(
+          'a new Wayland shell',
+          async () => (await panes()).filter((p) => p.kind === 'shell').length === 2,
+        )
+        type('-s', '500', '-d', '10', 'printf "Wayland λ ')
+        type(
+          '-s',
+          '200',
+          '-M',
+          'ctrl',
+          '-M',
+          'shift',
+          '-s',
+          '80',
+          '-k',
+          'v',
+          '-m',
+          'shift',
+          '-m',
+          'ctrl',
+        )
+        type('-s', '350', '-d', '10', '" > "$HOME/result"', '-k', 'Return')
+        const result = join(root, 'result')
+        await until('Wayland keyboard to the second PTY', () => existsSync(result))
+        assert.equal(await readFile(result, 'utf8'), 'Wayland λ pasted β')
+        assert.equal(t3.directory.threads.size, 0)
+      } else if (!mac) {
         const xdo = (...args: string[]) =>
           execFileSync('xdotool', args, { encoding: 'utf8', timeout: 5000 }).trim()
         const id = xdo(
@@ -139,7 +203,9 @@ test(
           '--name',
           'T3Rex',
         ).split('\n')[0]
-        xdo('windowfocus', id, 'key', 'ctrl+b', 'e')
+        xdo('windowfocus', id, 'sleep', '0.6', 'type', '--delay', '35', 'refine')
+        await edited()
+        xdo('key', 'ctrl+b', 'e')
         await until(
           'a new shell tab from the installed desktop',
           async () => (await panes()).filter((p) => p.kind === 'shell').length === 2,

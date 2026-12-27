@@ -1,4 +1,5 @@
 import { el, icon, button } from './icons.js'
+import { onReturn } from './keyboard.js'
 
 export function panels(focus) {
   const shade = el('div', 'shade')
@@ -86,21 +87,54 @@ export function panels(focus) {
     input.value = initial
     input.setAttribute('aria-label', title)
     input.spellcheck = false
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter' && !e.isComposing && (!multi || e.metaKey || e.ctrlKey)) {
+    onReturn(input, (e) => {
+      if (!multi || e.metaKey || e.ctrlKey) {
         e.preventDefault()
         close(input.value)
       }
-    }
+    })
     panel.append(input)
     controls(panel, 'Cancel', affirm, () => close(input.value))
     input.focus()
     input.select()
     return promise
   }
-  function diff(text, truncated = false) {
-    const { panel, promise } = show('Changes in this conversation', 'changes')
-    const pre = el('pre', 'full-diff')
+  function inspect(title, copy) {
+    const { panel } = show(title, 'changes')
+    const status = el('p', 'explanation', 'Loading from T3…')
+    panel.append(status)
+    return (result) => {
+      if (!panel.isConnected) return
+      if (!result) return close()
+      const { text, truncated, diff } = result
+      const pre = el('pre', diff ? 'full-diff' : 'full-output')
+      pre.tabIndex = 0
+      status.remove()
+      if (diff && text.split('\n', 12001).length <= 12000) renderDiff(pre, text)
+      else pre.textContent = text || 'No changes recorded.'
+      panel.append(pre)
+      if (truncated)
+        panel.append(
+          el('div', 'explanation', 'This result is long. Only the displayed portion will be copied.'),
+        )
+      const toolbar = el('div', 'panel-foot')
+      const wrap = el('button', 'secondary', 'Wrap lines')
+      wrap.setAttribute('aria-pressed', 'false')
+      wrap.onclick = () => wrap.setAttribute('aria-pressed', String(pre.classList.toggle('wrap')))
+      const copyText = el('button', 'secondary', 'Copy')
+      copyText.disabled = !text
+      copyText.onclick = (event) => {
+        if (event.isTrusted) {
+          copy(text)
+          copyText.textContent = 'Copied'
+        }
+      }
+      toolbar.append(wrap, copyText)
+      panel.append(toolbar)
+      pre.focus()
+    }
+  }
+  function renderDiff(pre, text) {
     for (const line of (text || 'No changes recorded.').split('\n')) {
       const type =
         line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ')
@@ -114,9 +148,6 @@ export function panels(focus) {
                 : ''
       pre.append(el('span', type, line + '\n'))
     }
-    panel.append(pre)
-    if (truncated) panel.append(el('div', 'explanation', 'Showing the first 1 MiB of the diff.'))
-    return promise
   }
   async function choose(title, items, position) {
     const { panel, promise } = show(title, position ? 'pop' : 'choices', position)
@@ -172,10 +203,14 @@ export function panels(focus) {
       if (!rows.length) list.append(el('p', 'explanation', 'No matches'))
       mark(0, false)
     }
+    onReturn(input, (e) => {
+      e.preventDefault()
+      if (current[index]) close(current[index], false)
+    })
     keys = (e) => {
       if (e.key === 'ArrowDown') mark(index + 1, true)
       else if (e.key === 'ArrowUp') mark(index - 1, true)
-      else if (e.key === 'Enter' && !e.isComposing) {
+      else if (e.key === 'Enter' && e.target !== input) {
         if (current[index]) close(current[index], false)
       } else return false
       return true
@@ -196,7 +231,9 @@ export function panels(focus) {
       return true
     }
     if (e.key === 'Tab') {
-      const targets = [...shade.querySelectorAll('input,textarea,button:not(:disabled)')]
+      const targets = [
+        ...shade.querySelectorAll('input,textarea,button:not(:disabled),pre[tabindex="0"]'),
+      ]
       const i = targets.indexOf(document.activeElement)
       if (targets.length) targets[(i + (e.shiftKey ? -1 : 1) + targets.length) % targets.length].focus()
       return true
@@ -212,15 +249,31 @@ export function panels(focus) {
       retry()
     })
   }
+  function loading(title, message) {
+    const { panel } = show(title, 'small')
+    const text = el('p', 'explanation', message)
+    text.setAttribute('role', 'status')
+    panel.append(text)
+    return (error) => {
+      if (!panel.isConnected) return false
+      if (error) {
+        text.textContent = error
+        return false
+      }
+      close(null, false)
+      return true
+    }
+  }
   return {
     key,
     choose,
     edit,
-    diff,
+    inspect,
     confirm,
     paste,
     close,
     busy,
+    loading,
     get active() {
       return !shade.hidden
     },

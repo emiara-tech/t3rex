@@ -14,6 +14,7 @@ import type {
   Run,
   Page,
   Request,
+  Message,
   Task,
   Checkpoint,
 } from './types.ts'
@@ -129,6 +130,38 @@ export class Directory {
   projectLabel(project: Project) {
     return this.isScratch(project) ? 'Scratch' : project.title
   }
+  // The workspace picker needs locations, never prompts or provider data.
+  locations() {
+    type Checkout = { path: string; branch?: string; count: number }
+    const projects = new Map<string, Map<string, Checkout>>()
+    for (const project of this.projects.values()) {
+      if (!isAbsolute(project.workspaceRoot)) continue
+      const path = project.workspaceRoot
+      projects.set(project.id, new Map([[path, { path, count: 0 }]]))
+    }
+    for (const thread of [...this.threads.values()].sort(byTime)) {
+      const folders = projects.get(thread.projectId)
+      const path = thread.worktreePath ?? this.projects.get(thread.projectId)?.workspaceRoot
+      if (!folders || !path || !isAbsolute(path)) continue
+      let location = folders.get(path)
+      if (!location) {
+        location = { path, count: 0 }
+        folders.set(path, location)
+      }
+      location.count++
+      if (!location.branch && thread.branch) location.branch = thread.branch
+    }
+    return [...this.projects.values()]
+      .filter((p) => projects.has(p.id))
+      .sort((a, b) => Number(!!b.pinnedAt) - Number(!!a.pinnedAt) || a.title.localeCompare(b.title))
+      .flatMap((p) =>
+        [...projects.get(p.id)!.values()].map((v) => ({
+          ...v,
+          title: this.projectLabel(p),
+          worktree: v.path !== p.workspaceRoot,
+        })),
+      )
+  }
   latest(project: Project) {
     return [...this.threads.values()]
       .filter((t) => t.projectId === project.id && t.lineage?.relationshipToParent !== 'subagent')
@@ -151,7 +184,7 @@ export class Directory {
     return best
   }
   worktreeThread(cwd: string) {
-    return this.recent()
+    return [...this.threads.values()]
       .filter((t) => t.worktreePath && containsPath(t.worktreePath, cwd))
       .sort(
         (a, b) =>
@@ -165,6 +198,35 @@ export class Directory {
     return [...this.threads.values()]
       .filter((t) => !projectId || t.projectId === projectId)
       .sort(byRecent)
+  }
+  historyPage(project: Project | undefined, path: string, current?: string, query = '', page = 0) {
+    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+    const matches = project
+      ? [...this.threads.values()]
+          .filter((t) => {
+            if (
+              t.id === current ||
+              t.projectId !== project.id ||
+              (t.worktreePath ?? project.workspaceRoot) !== path
+            )
+              return false
+            if (!terms.length) return true
+            const text = (t.title + ' ' + t.modelSelection.model).toLowerCase()
+            return terms.every((term) => text.includes(term))
+          })
+          .sort(byRecent)
+      : []
+    const size = 40
+    const index = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1))
+    const history = matches.slice(index * size, (index + 1) * size).map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: status(t),
+      model: t.modelSelection.model,
+      updated: t.updatedAt,
+      pinned: !!t.pinnedAt,
+    }))
+    return { history, page: index, size, total: matches.length }
   }
   provider(selection: Selection) {
     return this.config.providers.find((p) => p.instanceId === selection.instanceId)
@@ -243,7 +305,7 @@ export class Timeline {
   #messageRow = new Map<string, number>()
   #oldestOrdinal = Infinity
   #latestOrdinal = -1
-  #userText = new Map<string, string>()
+  #userMessages = new Map<string, Message>()
   constructor(id: string) {
     this.id = id
   }
@@ -269,8 +331,8 @@ export class Timeline {
       if (p.thread.id !== this.id) return
       this.sequence = event.snapshotSequence
       this.loaded = true
-      this.#userText = new Map(
-        (p.messages ?? []).filter((m) => m.role === 'user').map((m) => [m.id, m.text]),
+      this.#userMessages = new Map(
+        (p.messages ?? []).filter((m) => m.role === 'user').map((m) => [m.id, m]),
       )
       this.runs = new Map(p.runs.map((r) => [r.id, r]))
       this.tasks = new Map(p.subagents.map((t) => [t.id, t]))
@@ -302,7 +364,7 @@ export class Timeline {
         break
       case 'message.updated': {
         const m = update.payload
-        if (m.role === 'user') this.#userText.set(m.id, m.text)
+        if (m.role === 'user') this.#userMessages.set(m.id, m)
         const pos = this.#messageRow.get(m.id)
         if (
           pos === undefined ||
@@ -366,7 +428,19 @@ export class Timeline {
   queuedText(run: Run) {
     const pos = this.#messageRow.get(run.userMessageId)
     return (
-      this.#userText.get(run.userMessageId) ?? (pos === undefined ? undefined : this.rows[pos]?.text)
+      this.#userMessages.get(run.userMessageId)?.text ??
+      (pos === undefined ? undefined : this.rows[pos]?.text)
+    )
+  }
+  queuedUserMessage(run: Run) {
+    // A wakeup from a child and a notification can also have role "user".
+    // Their delivery belongs to the server, even when they share the queue.
+    const message = this.#userMessages.get(run.userMessageId)
+    return (
+      run.status === 'queued' &&
+      !!message &&
+      message.delegatedCompletion === undefined &&
+      message.notification === undefined
     )
   }
   get pending() {
@@ -383,7 +457,11 @@ export class Timeline {
     return [...this.runs.values()].findLast((r) => activeStatuses.has(r.status))
   }
   get queued() {
-    return [...this.runs.values()].filter((r) => r.status === 'queued')
+    return [...this.runs.values()]
+      .filter((r) => r.status === 'queued')
+      .sort(
+        (a, b) => (a.queuePosition ?? Infinity) - (b.queuePosition ?? Infinity) || a.ordinal - b.ordinal,
+      )
   }
   get lastAnswer() {
     return this.rows.findLast((r) => r.type === 'assistant_message' && this.visible(r) && r.text?.trim())

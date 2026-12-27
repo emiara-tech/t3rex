@@ -220,7 +220,7 @@ impl Channel {
     }
 
     fn receive(self: &Rc<Self>, text: &str) {
-        if text.len() >= 2_000_000 {
+        if text.len() >= 8 * 1024 * 1024 {
             return;
         }
         if text.starts_with('{') {

@@ -110,7 +110,15 @@ async function processMessage({ method, id, params = {}, result }) {
       tasks.set(sessionId, () => control.abort())
       const signal = control.signal
       try {
-        if (text.includes('fixture-vibe')) {
+        if (text.includes('fixture-stream')) {
+          for (let i = 1; i <= 18; i++) {
+            chunk('Block ' + i + ' 🌱 ' + 'a'.repeat(13000) + '\n\n')
+            await delay(115, null, { signal })
+          }
+          chunk('end-of-stream')
+        } else if (text.includes('fixture-unicode')) {
+          chunk('Malformed \ud800 followed by literal \\ud800 and 🌱')
+        } else if (text.includes('fixture-vibe')) {
           chunk('**Vibe** local adapter response.')
         } else if (text.includes('check-options')) {
           const values = Object.fromEntries(sessions.get(sessionId).map((o) => [o.id, o.currentValue]))
@@ -149,6 +157,12 @@ async function processMessage({ method, id, params = {}, result }) {
             chunk(
               '## Integration check\n\n**Both clients** can see the same thread.\n\n| Client | State |\n| --- | --- |\n| Shell | Ready |\n| T3 Code | Connected |\n\n```ts title=connection.ts\nconst connected = true;\n```\n\n',
             )
+            await delay(140, null, { signal })
+            chunk(
+              '### Observations\n\n' +
+                Array.from({ length: 16 }, (_, i) => '- Update ' + (i + 1)).join('\n') +
+                '\n\n',
+            )
             // Keep the turn open until the test has observed both the native
             // selection and the move. This also works on slow CI renderers.
             const deadline = Date.now() + 30_000
@@ -156,6 +170,17 @@ async function processMessage({ method, id, params = {}, result }) {
               await delay(60, null, { signal })
             chunk(
               '- [x] Verify [example.txt](./example.txt)\n- [ ] Inspect the diff\n\n![Local](./example.png)\n\n$E=mc^2$\n\n```diff\n- stale\n+ live\n```',
+            )
+            chunk(
+              [
+                '',
+                '![Outside](../outside.png) ![Symlink](./link.png) ![Vector](./unsafe.svg)',
+                '![Remote](https://images.example.invalid/pixel.png)',
+                '[Public link](https://example.invalid/read) [Private link](https://private@example.invalid/)',
+                '[Invalid](javascript:void%280%29) [System](file:///etc/passwd)',
+                '<img src="https://images.example.invalid/fake" onerror="window.renderedUnsafe=true">',
+                '<script>window.renderedUnsafe=true</script>',
+              ].join('\n\n'),
             )
           } else {
             chunk('## Integration check\n\n')

@@ -195,9 +195,13 @@ export class T3 {
     return project
   }
 
-  async launch(draft: Draft, message: string) {
-    const text = message.trim()
-    if (!draft.projectId || !draft.modelSelection.model || !draft.modelSelection.instanceId || !text) {
+  async launch(draft: Draft, text: string) {
+    if (
+      !draft.projectId ||
+      !draft.modelSelection.model ||
+      !draft.modelSelection.instanceId ||
+      !text.trim()
+    ) {
       throw new Error('Choose a project and a model, then enter a message.')
     }
     const result = await this.#write<{ threadId: string; projection: { thread: Thread } }>(
@@ -280,6 +284,14 @@ export class T3 {
   }
   startQueue(threadId: string, runId: string) {
     return this.#dispatch({ type: 'queued-run.start', threadId, runId })
+  }
+  promoteQueue(threadId: string, queuedRunId: string, targetRunId: string) {
+    return this.#dispatch({
+      type: 'queued-message.promote-to-steer',
+      threadId,
+      queuedRunId,
+      targetRunId,
+    })
   }
   answer(
     threadId: string,

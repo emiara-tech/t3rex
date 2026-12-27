@@ -3,9 +3,22 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { once } from 'node:events'
+import { createServer } from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { localOptions, runtime } from '../../src/t3/connection.ts'
+
+// T3 requires a positive --port. Avoid racing other fixtures for the same
+// default port when two isolated server processes start at once.
+async function loopbackPort() {
+  const probe = createServer()
+  probe.listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const bound = probe.address()
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  if (!bound || typeof bound === 'string') throw Error('Missing fixture port')
+  return String(bound.port)
+}
 
 // A release can run in the foreground or put the server behind a version
 // launcher. Require our private process group as well as the fixture home.
@@ -102,19 +115,24 @@ export async function fixture(withDrivers = false) {
       },
     }),
   )
-  const child = spawn(cli, ['serve', '--host', '127.0.0.1', '--base-dir', home, '--no-browser', cwd], {
-    cwd,
-    env: {
-      HOME: root,
-      PATH: withDrivers ? bin + ':/usr/bin:/bin' : process.env.PATH,
-      T3CODE_HOME: home,
-      T3CODE_NO_ANALYTICS: '1',
-      LANG: 'en_US.UTF-8',
-      TMPDIR: tmpdir(),
+  const port = await loopbackPort()
+  const child = spawn(
+    cli,
+    ['serve', '--host', '127.0.0.1', '--port', port, '--base-dir', home, '--no-browser', cwd],
+    {
+      cwd,
+      env: {
+        HOME: root,
+        PATH: withDrivers ? bin + ':/usr/bin:/bin' : process.env.PATH,
+        T3CODE_HOME: home,
+        T3CODE_NO_ANALYTICS: '1',
+        LANG: 'en_US.UTF-8',
+        TMPDIR: tmpdir(),
+      },
+      detached: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
     },
-    detached: true,
-    stdio: ['ignore', 'ignore', 'pipe'],
-  })
+  )
   let stderr = ''
   child.stderr.on('data', (chunk) => {
     stderr = (stderr + chunk.toString()).slice(-3000)
@@ -142,7 +160,7 @@ export async function fixture(withDrivers = false) {
     if (error || child.exitCode !== null || child.signalCode) break
     try {
       const server = await runtime(options)
-      if (child.pid && ours(server.pid, child.pid))
+      if (child.pid && new URL(server.origin).port === port && ours(server.pid, child.pid))
         return { cwd, options, instanceId, cleanup, server, witness }
     } catch {}
     await delay(125)

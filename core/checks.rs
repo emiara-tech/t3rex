@@ -10,6 +10,29 @@ fn edit(book: &mut Book, e: Edit) {
     book.validate().unwrap();
 }
 
+#[test]
+fn text_size_is_bounded_and_preserves_the_active_layout() {
+    let (mut b, ..) = sample();
+    let before = b.clone();
+    let mut legacy = serde_json::to_value(&b).unwrap();
+    legacy.as_object_mut().unwrap().remove("font_size");
+    assert_eq!(serde_json::from_value::<Book>(legacy).unwrap(), b);
+    for _ in 0..30 {
+        edit(&mut b, Edit::TextSize { delta: 1 });
+    }
+    assert_eq!(b.font_size, 24);
+    let saved = serde_json::to_vec(&b).unwrap();
+    b = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(b.font_size, 24);
+    for _ in 0..30 {
+        edit(&mut b, Edit::TextSize { delta: -1 });
+    }
+    assert_eq!(b.font_size, 11);
+    assert!(b.edit(Edit::TextSize { delta: 5 }, size()).is_err());
+    edit(&mut b, Edit::TextSize { delta: 0 });
+    assert_eq!(b, before);
+}
+
 fn sample() -> (Book, Id, Id, Id) {
     let mut b = Book::default();
     let a = b.open("/tmp".into(), false);
