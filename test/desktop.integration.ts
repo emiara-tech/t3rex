@@ -5,7 +5,7 @@ import { copyFile, cp, chmod, mkdir, readFile, rename, writeFile } from 'node:fs
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { createConnection } from 'node:net'
+import { stopShell } from './fixtures/shell.ts'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isolated, until } from './fixtures/connect.ts'
@@ -18,18 +18,6 @@ type Pane = {
   started: boolean
   draft: string
   thread?: string
-}
-async function stopShell(id: string) {
-  const path = '/tmp/t3rex-exact-' + process.getuid!() + '/' + id
-  if (!existsSync(path)) return
-  await new Promise<void>((resolve) => {
-    const socket = createConnection(path)
-    socket.on('error', () => {})
-    socket.on('close', () => resolve())
-    socket.on('connect', () => socket.write('{"type":"stop"}\n'))
-    socket.resume()
-    socket.setTimeout(2000, () => socket.destroy())
-  })
 }
 
 test(
@@ -158,6 +146,7 @@ test(
     let windowId = ''
     const snap = async (label: string) => {
       if (!snapshots || !windowId) return
+      await delay(label === 'draft' ? 1500 : 300)
       execFileSync('import', ['-window', windowId, join(snapshots, label + '.png')], { timeout: 3500 })
     }
     type Rect = {
@@ -255,19 +244,26 @@ test(
     }
     await stageReached('stream')
     if (!mac) xdo('key', 'ctrl+b', 's')
-    await stageReached('selection')
+    await stageReached('swapped')
+    await writeFile(join(root, 'resume-stream'), 'ready')
+    const prompt = await stageReached('selection')
     await snap('answer')
     if (!mac) {
       xdo('key', 'ctrl+c')
-      await until(
-        'clipboard after pane swap',
-        () =>
-          execFileSync('xclip', ['-selection', 'clipboard', '-o'], {
-            encoding: 'utf8',
-            timeout: 2000,
-          }) === 'Both clients',
-      )
-      xdo('mousemove', '--window', windowId, '130', '717', 'click', '1')
+      await until('clipboard after pane swap', () => {
+        try {
+          return (
+            execFileSync('xclip', ['-selection', 'clipboard', '-o'], {
+              encoding: 'utf8',
+              timeout: 2000,
+              stdio: ['ignore', 'pipe', 'ignore'],
+            }) === 'Both clients'
+          )
+        } catch {
+          return false
+        }
+      })
+      xdo(...at(prompt), 'click', '1')
     }
     const approval = await stageReached('approval')
     await snap('approval')

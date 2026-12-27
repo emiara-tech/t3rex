@@ -1,4 +1,5 @@
 import { markdown } from './markdown.js'
+import { DraftBuffer } from '../src/draft.ts'
 import template from './chat.html'
 import style from './chat.css'
 import highlight from 'highlight.js/styles/github-dark.css'
@@ -46,7 +47,11 @@ export function createAgent(host, initial, post, dialogs) {
     loadingOlder = false
   let prefs = initial.preferences
   edit.value = initial.draft
-  let draft = initial.draft
+  const draft = new DraftBuffer(initial.draft)
+  let afterSave,
+    sending = false,
+    detached = false
+  const submits = (kind) => ['send', 'steer', 'delegate'].includes(kind)
   let questionKey = '',
     queueKey = '',
     taskKey = ''
@@ -70,9 +75,13 @@ export function createAgent(host, initial, post, dialogs) {
     el.hidden = false
   }
   function update() {
-    const ready = !!(online && state?.ready && state?.project && !pending)
+    const ready = !!(online && state?.ready && state?.project && !pending && !sending)
     const canSend =
-      ready && !!edit.value.trim() && !!(state.thread || (currentProvider()?.ready && currentModel()))
+      ready &&
+      !draft.failure &&
+      $('delivery').hidden &&
+      !!edit.value.trim() &&
+      !!(state.thread || (currentProvider()?.ready && currentModel()))
     $('send').disabled = !canSend
     $('send').textContent = state?.working ? '↗' : '↑'
     $('send').title = state?.working ? 'Queue after the current turn' : 'Send message'
@@ -90,18 +99,18 @@ export function createAgent(host, initial, post, dialogs) {
     $('register').disabled = !online || !!pending
     $('status').textContent = !online
       ? 'Disconnected'
-      : pending
+      : pending || sending
         ? 'Sending…'
         : (state?.status || '') + (state?.working ? '  ·  Return queues a message' : '')
   }
   function dispatch(kind, extra = {}) {
-    if (pending || !online) return
+    if (pending || sending || !online || (submits(kind) && $('send').disabled)) return
     const nonce = crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random()
     const text = edit.value
     pending = { nonce, kind, text }
     $('notice').hidden = true
     if (kind === 'older') loadingOlder = true
-    post({
+    const message = {
       kind,
       nonce,
       thread: state.thread,
@@ -109,11 +118,62 @@ export function createAgent(host, initial, post, dialogs) {
       selection,
       runtime,
       interaction,
-      text,
+      text: submits(kind) ? text : '',
       ...extra,
-    })
+    }
+    if (submits(kind) && draft.dirty) afterSave = message
+    else forward(message)
     update()
   }
+  function forward(message) {
+    if (!post(message)) {
+      pending = null
+      loadingOlder = false
+      notice('The request did not reach the workspace. Your draft is still here.')
+    }
+  }
+  function syncDraft() {
+    if (draft.value !== edit.value) {
+      const start = edit.selectionStart,
+        end = edit.selectionEnd
+      const appending = edit.value && draft.value.startsWith(edit.value)
+      edit.value = draft.value
+      if (appending) edit.setSelectionRange(start, end)
+      resize()
+    }
+    const change = !detached && draft.next()
+    if (change && !post({ kind: 'draft', ...change }))
+      draft.failed('This draft exceeds the message limit. Shorten it and try again.')
+    const banner = $('storage')
+    banner.hidden = !draft.failure
+    if (draft.failure) {
+      banner.replaceChildren(node('div', 'Unsaved changes. ' + draft.failure))
+      if (draft.stored) {
+        const details = node('details')
+        details.append(node('summary', 'View saved text'), node('div', draft.stored))
+        banner.append(details)
+      }
+      banner.append(
+        button('Save editor text', () => {
+          draft.failure = undefined
+          syncDraft()
+        }),
+      )
+    }
+    if (afterSave) {
+      if (draft.failure || draft.value !== afterSave.text) {
+        afterSave = pending = null
+        notice('The draft changed before delivery. Review the text and send again.')
+      } else if (!draft.dirty) {
+        const message = afterSave
+        afterSave = null
+        forward(message)
+      }
+    }
+    post({ kind: 'draftStatus' })
+    update()
+  }
+  $('reviewed').onclick = () => post({ kind: 'reviewed' })
   function renderModels() {
     const key = JSON.stringify([state.providers, selection, runtime, interaction])
     if (key === modelKey) return
@@ -619,10 +679,9 @@ export function createAgent(host, initial, post, dialogs) {
   }
   edit.oninput = () => {
     resize()
-    if (edit.value !== draft) {
-      const base = draft
-      draft = edit.value
-      post({ kind: 'draft', text: draft, base })
+    if (edit.value !== draft.value) {
+      draft.edit(edit.value)
+      syncDraft()
     }
   }
   edit.onkeydown = (e) => {
@@ -661,7 +720,8 @@ export function createAgent(host, initial, post, dialogs) {
     }
     if (m.kind === 'offline') {
       online = false
-      pending = null
+      pending = afterSave = null
+      loadingOlder = false
       notice(m.message, true, m.canStart)
       update()
       return
@@ -669,14 +729,6 @@ export function createAgent(host, initial, post, dialogs) {
     if (m.kind === 'ok' || m.kind === 'error') {
       if (m.kind === 'error') notice(m.message)
       if (pending && m.nonce === pending.nonce) {
-        if (
-          m.kind === 'ok' &&
-          ['send', 'steer', 'delegate'].includes(pending.kind) &&
-          edit.value === pending.text
-        ) {
-          edit.value = ''
-          edit.oninput()
-        }
         if (m.kind === 'error' && state.thread) {
           selection = state.selection
           runtime = state.runtime
@@ -753,15 +805,22 @@ export function createAgent(host, initial, post, dialogs) {
     history() {
       $('recent').click()
     },
-    get draft() {
-      return draft
+    draft,
+    detach() {
+      detached = true
+      receive({ kind: 'offline', message: 'Disconnected from workspace.' })
     },
-    restore(value) {
-      if (value !== draft) {
-        draft = value
-        edit.value = value
-        resize()
-      }
+    saved(event) {
+      if (event.op === 'saved') draft.saved(event.merged)
+      else draft.failed(event.message, event.stored)
+      syncDraft()
+    },
+    restore(pane, inFlight, reconnected) {
+      detached = false
+      sending = inFlight
+      $('delivery').hidden = !pane.unconfirmed || inFlight
+      draft.refresh(pane.draft, reconnected)
+      syncDraft()
     },
     dispose() {
       document.removeEventListener('selectionchange', onSelection)

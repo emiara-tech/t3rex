@@ -71,6 +71,8 @@
     report('ready')
     if (mac) find('#send').click()
     await until('first content', () => find('article.answer strong')?.textContent === 'Both clients')
+    if (!find('article.user .patch code')?.textContent.includes('\n+piped-context'))
+      throw Error('Piped patch lost its original formatting')
     if (!find('#activity').textContent) throw Error('No active stream')
     const before = pane.getBoundingClientRect().x
     const selection = document.getSelection()
@@ -88,6 +90,7 @@
     if (mac) prefix('s')
     await until('swap during stream', () => pane.getBoundingClientRect().x < before - 20)
     if (!find('#activity').textContent) throw Error('Swap after stream ended')
+    report('swapped')
     await until('completed response', () => !find('#activity').textContent)
     if (
       root !== agent() ||
@@ -107,7 +110,7 @@
         find('article.answer .language-diff'),
     )
     if (find('#prompt').value) throw Error('Acknowledged prompt remained in editor')
-    report('selection')
+    report('selection', point(find('#prompt')))
     if (!mac) await until('selected text copied', () => !selection.toString())
     selection.removeAllRanges()
     input('check-approval')

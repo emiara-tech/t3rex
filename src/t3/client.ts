@@ -184,7 +184,14 @@ export class T3 {
         threadId: randomUUID(),
         creationSource: 'web',
         ...draft,
-        title: Array.from(text.replace(/\s+/g, ' ')).slice(0, 80).join(''),
+        title: Array.from(
+          text
+            .trim()
+            .split(/[\r\n]/, 1)[0]
+            .replace(/\s+/g, ' '),
+        )
+          .slice(0, 80)
+          .join(''),
         generateTitle: false,
         initialMessage: { messageId: randomUUID(), text, attachments: [] },
       },

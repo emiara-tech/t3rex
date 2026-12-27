@@ -205,6 +205,8 @@ function rpcError(cause: Failure | undefined, fallback: string) {
   )
 }
 
+export class RequestTimeout extends Error {}
+
 // Effect RPC v2, as used by T3's /ws route. Request ids are per connection.
 // Reconnection re-subscribes to snapshots, never replays an outstanding write.
 export class Connection implements Rpc {
@@ -328,7 +330,7 @@ export class Connection implements Rpc {
     this.#requests.set(id, pending)
     pending.timer = setTimeout(() => {
       cancel()
-      pending.reject(new Error(tag + ' timed out. Check the thread before retrying.'))
+      pending.reject(new RequestTimeout(tag + ' timed out. Check the thread before retrying.'))
     }, 45000)
     return cancel
   }

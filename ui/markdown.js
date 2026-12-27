@@ -133,19 +133,59 @@ function block(source, user, send) {
   }
   return el
 }
+
+// A Git patch can itself contain Markdown, links, images or code fences. Keep
+// the original bytes visible as code. The server still receives the plain text.
+function patchView(source, send) {
+  const view = document.createElement('details')
+  view.className = 'patch'
+  const heading = document.createElement('summary')
+  const files = source.match(/^diff --git /gm)?.length || 1
+  const changes = document.createElement('span')
+  const added = source.match(/^\+(?!\+\+ )/gm)?.length || 0
+  const removed = source.match(/^-(?!-- )/gm)?.length || 0
+  changes.textContent = '  +' + added + '  −' + removed
+  heading.append('Git diff · ' + files + (files === 1 ? ' file' : ' files'), changes)
+  const copy = document.createElement('button')
+  copy.textContent = 'Copy'
+  copy.onclick = (event) => {
+    event.preventDefault()
+    if (event.isTrusted) send({ kind: 'copy', text: source })
+  }
+  heading.append(copy)
+  const pre = document.createElement('pre')
+  const code = document.createElement('code')
+  code.className = 'language-diff'
+  if (source.length <= 64000)
+    code.innerHTML = hljs.highlight(source, { language: 'diff', ignoreIllegals: true }).value
+  else code.textContent = source
+  pre.append(code)
+  view.append(heading, pre)
+  return view
+}
+
 // Keep finished elements in place during streaming, including selections and code scroll positions.
 export function markdown(text, user = false, previous, send, selected) {
   const out = previous || document.createElement('article')
   out.className = user ? 'user' : 'answer'
-  const blocks = splitMarkdownBlocks(text) || [text]
+  const patch = user && /(?:^|\r?\n\r?\n)(?=diff --git [^\r\n]+\r?\n)/.exec(text)
+  const offset = patch && patch.index + patch[0].length
+  const prose = patch ? text.slice(0, patch.index) : text
+  const blocks = prose ? splitMarkdownBlocks(prose) || [prose] : []
+  if (patch) blocks.push(text.slice(offset))
   for (const [index, source] of blocks.entries()) {
     const existing = out.children[index]
     if (existing?.source === source) continue
     if (existing && selected?.intersectsNode(existing)) continue
-    const next = block(source, user, send)
+    const next =
+      patch && index === blocks.length - 1 ? patchView(source, send) : block(source, user, send)
     next.source = source
     if (!existing) {
       out.append(next)
+      continue
+    }
+    if (existing.nodeName !== next.nodeName) {
+      existing.replaceWith(next)
       continue
     }
     // A list can extend the previous parser block. Keep identical rendered nodes in

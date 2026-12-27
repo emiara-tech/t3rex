@@ -56,5 +56,7 @@ jobs:
         run: |
           scripts/setup-exact.sh
           pnpm build
+      - name: Verify the staged service under process and storage failures
+        run: pnpm run test:service
       - name: Exercise the native host and real workspace
         run: pnpm run test:desktop

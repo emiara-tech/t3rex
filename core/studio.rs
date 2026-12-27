@@ -42,6 +42,7 @@ enum Op {
     },
     Open {
         folder: PathBuf,
+        kind: Option<Kind>,
         #[serde(default)]
         duplicate: bool,
     },
@@ -75,8 +76,10 @@ enum Op {
     Draft {
         id: Id,
         text: String,
-        #[serde(default)]
-        base: Option<String>,
+        base: String,
+    },
+    Reviewed {
+        id: Id,
     },
     Preferences {
         id: Id,
@@ -226,6 +229,7 @@ impl Studio {
         let map = self.book.tab().map(|t| t.geometry(self.bounds));
         emit(
             json!({"op":"book","book":self.book,"geometry":map,"focus":focus,
+                    "sending":self.submissions.keys().collect::<Vec<_>>(),
                     "platform":env::consts::OS,"home":env::var_os("HOME").map(PathBuf::from)}),
         )
     }
@@ -261,7 +265,10 @@ impl Studio {
 
     fn offline(&mut self, why: &str) -> Result<()> {
         self.bridge.take();
-        self.submissions.clear();
+        if !self.submissions.is_empty() {
+            self.submissions.clear();
+            self.snapshot(false)?;
+        }
         self.retry = Instant::now() + Duration::from_secs(4);
         for p in self.book.panes.values().filter(|p| p.kind == Kind::Agent) {
             emit(json!({"op":"agent","id":p.id,"data":{"kind":"offline","message":why}}))?;
@@ -391,6 +398,7 @@ impl Studio {
             self.retry = Instant::now();
             return self.connect_agents();
         }
+        ensure!(self.bridge.is_some(), "Reconnect the T3 adapter first.");
         let submission = if matches!(kind.as_str(), "send" | "delegate" | "steer") {
             let text = data["text"].as_str().context("Missing text.")?;
             let nonce = data["nonce"].as_str().context("Missing request ID.")?;
@@ -405,19 +413,24 @@ impl Studio {
             let mut next = self.book.clone();
             let p = next.panes.get_mut(&id).unwrap();
             ensure!(
+                !p.unconfirmed,
+                "Review the last delivery in History before resending."
+            );
+            ensure!(
                 p.draft == text,
                 "The draft changed. Review it before sending."
             );
+            p.unconfirmed = true;
             self.save(next)?;
             Some((nonce.to_string(), text.to_string()))
         } else {
             None
         };
         data["id"] = json!(id);
-        self.bridge
-            .as_mut()
-            .context("Reconnect the T3 adapter first.")?
-            .send(data)?;
+        if let Err(e) = self.bridge.as_mut().unwrap().send(data) {
+            self.snapshot(false)?;
+            return Err(e);
+        }
         if let Some(submission) = submission {
             self.submissions.insert(id, submission);
         }
@@ -475,15 +488,23 @@ impl Studio {
             if let Some((nonce, text)) = self.submissions.get(&id)
                 && data["nonce"].as_str() == Some(nonce.as_str())
             {
-                if kind == "ok" && pane.draft == *text {
-                    let mut next = self.book.clone();
-                    next.panes.get_mut(&id).unwrap().draft.clear();
-                    self.save(next)?;
+                let mut next = self.book.clone();
+                let p = next.panes.get_mut(&id).unwrap();
+                if kind == "ok" && p.draft == *text {
+                    p.draft.clear();
                 }
+                p.unconfirmed = data["uncertain"] == true;
                 self.submissions.remove(&id);
+                if let Err(error) = self.save(next) {
+                    self.snapshot(false)?;
+                    emit(json!({"op":"agent","id":id,"data":{"kind":"error",
+                        "nonce":data["nonce"],"message":"Could not store the response. Check History."}}))?;
+                    return Err(error);
+                }
+                self.snapshot(false)?;
             }
-        } else if kind == "offline" {
-            self.submissions.remove(&id);
+        } else if kind == "offline" && self.submissions.remove(&id).is_some() {
+            self.snapshot(false)?;
         }
         emit(json!({"op":"agent","id":id,"data":data}))
     }
@@ -493,7 +514,7 @@ impl Studio {
             Op::Sync => {
                 self.terms.clear();
                 if let Some(b) = &mut self.bridge {
-                    b.opened.clear();
+                    b.send(json!({"kind":"sync"}))?;
                 }
                 self.changed(false)
             }
@@ -523,36 +544,21 @@ impl Studio {
                 }
                 Ok(())
             }
-            Op::Draft { id, text, base } => {
+            Op::Draft { id, text, base } => match self.store_draft(id, &text, &base) {
+                Ok(merged) => emit(json!({"op":"saved","id":id,"merged":merged})),
+                Err(e) => emit(json!({"op":"saveFailed","id":id,"message":e.to_string(),
+                        "stored":self.book.panes.get(&id).map(|p| &p.draft)})),
+            },
+            Op::Reviewed { id } => {
+                ensure!(
+                    !self.submissions.contains_key(&id),
+                    "Wait for T3 to acknowledge the message."
+                );
                 let mut next = self.book.clone();
                 let p = next.panes.get_mut(&id).context("Draft was removed.")?;
-                ensure!(
-                    p.kind == Kind::Agent && text.len() <= MAX_DRAFT,
-                    "Draft exceeds 512 KiB."
-                );
-                // A shell may have appended piped context while this edit was in flight.
-                let mut merged = text.clone();
-                if let Some(base) = base
-                    && p.draft != base
-                    && p.draft != text
-                {
-                    if let Some(tail) = p.draft.strip_prefix(&base) {
-                        if !tail.is_empty() && base.is_empty() && !text.is_empty() {
-                            merged.push_str("\n\n")
-                        }
-                        merged.push_str(tail);
-                    } else {
-                        self.snapshot(false)?;
-                        bail!("Draft updated elsewhere. Review both versions before sending.");
-                    }
-                }
-                p.draft = merged;
-                let changed = p.draft != text;
+                p.unconfirmed = false;
                 self.save(next)?;
-                if changed {
-                    self.snapshot(false)?;
-                }
-                emit(json!({"op":"saved","id":id}))
+                self.snapshot(false)
             }
             Op::Preferences { id, value } => {
                 let mut next = self.book.clone();
@@ -583,12 +589,20 @@ impl Studio {
                 let mut next = self.book.clone();
                 let mut focus = true;
                 match other {
-                    Op::Open { folder, duplicate } => {
+                    Op::Open {
+                        folder,
+                        duplicate,
+                        kind,
+                    } => {
                         ensure!(
                             folder.is_absolute() && folder.is_dir(),
                             "Choose a project directory."
                         );
-                        next.open(folder.canonicalize()?, duplicate);
+                        next.open_with(
+                            folder.canonicalize()?,
+                            duplicate,
+                            kind.unwrap_or(Kind::Shell),
+                        );
                     }
                     Op::Add {
                         source,
@@ -649,15 +663,45 @@ impl Studio {
         }
     }
 
+    fn store_draft(&mut self, id: Id, text: &str, base: &str) -> Result<Option<String>> {
+        let mut next = self.book.clone();
+        let p = next.panes.get_mut(&id).context("Draft was removed.")?;
+        ensure!(
+            p.kind == Kind::Agent && text.len() <= MAX_DRAFT,
+            "Draft exceeds 512 KiB."
+        );
+        // A handoff may have arrived while the composer was editing its local
+        // version. Only append the new context, never overwrite an unrelated edit.
+        let stored = std::mem::replace(&mut p.draft, text.to_owned());
+        if stored != base && stored != text && !stored.is_empty() {
+            let tail = if base.is_empty() {
+                &stored
+            } else if let Some(tail) = stored
+                .strip_prefix(base)
+                .and_then(|s| s.strip_prefix("\n\n"))
+            {
+                tail
+            } else {
+                bail!("Draft updated elsewhere. Compare both versions before saving.");
+            };
+            p.append(tail)?;
+        }
+        let merged = (p.draft != text).then(|| p.draft.clone());
+        self.save(next)?;
+        Ok(merged)
+    }
+
     fn inbox(&mut self) -> Result<()> {
         let files = self.store.pending()?;
         if files.is_empty() {
             return Ok(());
         }
-        for file in files.into_iter().take(128) {
-            if self.problem_files.contains(&file) {
-                continue;
-            }
+        let pending = files
+            .into_iter()
+            .filter(|f| !self.problem_files.contains(f))
+            .take(128)
+            .collect::<Vec<_>>();
+        for file in pending {
             match self.store.deliver(&mut self.book, &file) {
                 Ok(Some(_)) => self.changed(true)?,
                 Ok(None) => {}
@@ -706,7 +750,16 @@ fn terminal(id: Id, event: Event) -> Result<()> {
 }
 
 pub fn run(folder: Option<&Path>) -> Result<()> {
+    if let Err(error) = serve(folder) {
+        emit(json!({"op":"fatal","message":format!("{error:#}")}))?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn serve(folder: Option<&Path>) -> Result<()> {
     let (store, mut book, recovered) = Store::open(store::home()?)?;
+    pty::bin_dir(&store.dir)?;
     if let Some(dir) = folder.filter(|p| p.is_absolute() && p.is_dir()) {
         book.open(dir.canonicalize()?, false);
     }

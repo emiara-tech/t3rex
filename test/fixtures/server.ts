@@ -56,7 +56,7 @@ export async function fixture() {
           config: {
             source: 'local',
             commandPath: process.execPath,
-            commandArgs: [acp],
+            commandArgs: [acp, join(root, 'resume-stream')],
             customModels: ['local', 'other'],
           },
         },

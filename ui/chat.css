@@ -388,6 +388,8 @@ select {
   color: var(--mint);
 }
 #notice,
+#delivery,
+#storage,
 #review,
 #queue,
 #tasks {
@@ -402,10 +404,14 @@ select {
   background: #202124;
   margin-bottom: 7px;
 }
-#notice {
+#notice,
+#delivery,
+#storage {
   color: var(--gold);
 }
 #review button,
+#delivery button,
+#storage button,
 #notice button {
   border: 1px solid #ffffff22;
   margin: 7px 5px 0 0;
@@ -467,8 +473,34 @@ select {
 article > div + div {
   margin-top: 13px;
 }
-.user {
-  white-space: normal;
+.user p {
+  white-space: pre-wrap;
+}
+.user .patch {
+  min-width: min(260px, 60cqw);
+  max-width: 100%;
+  background: #181a1e;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0;
+}
+.patch summary {
+  color: #d4dce7;
+  line-height: 26px;
+  padding: 4px 9px;
+}
+.patch summary span {
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+.patch summary button {
+  float: right;
+  padding: 0 6px;
+}
+.patch pre {
+  margin: 0;
+  border: 0;
+  max-height: 35cqh;
 }
 .plain {
   white-space: pre-wrap;

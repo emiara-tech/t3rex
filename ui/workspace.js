@@ -23,10 +23,16 @@ let toastTimer,
   tabDrag,
   tabKey = '',
   waiting = false,
+  fatalMessage = '',
+  openingKind = 'shell',
   lastStatus = '',
   lastName = ''
 const native = (raw) => window.webkit.messageHandlers.studio.postMessage(raw)
 const send = (message) => {
+  if (waiting) {
+    dialogs.busy(fatalMessage || 'Workspace disconnected.', () => native('retry'))
+    return false
+  }
   const line = JSON.stringify(message)
   if (new TextEncoder().encode(line).length >= 2000000) {
     toast('This action exceeds the desktop message limit. Shorten the text.')
@@ -35,7 +41,11 @@ const send = (message) => {
   native(line)
   return true
 }
-const action = (action, extra = {}) => send({ op: 'edit', edit: { action, ...extra } })
+const action = (action, extra = {}) => {
+  if (action === 'close' && tiles.get(extra.id)?.view.draft?.dirty)
+    return toast('Save the draft before closing this pane.')
+  return send({ op: 'edit', edit: { action, ...extra } })
+}
 const active = () => tiles.get(currentTab?.focus)
 const focus = () => {
   if (!dialogs.active) active()?.view.focus()
@@ -65,6 +75,7 @@ function label(path) {
 }
 function add(kind, place = 'tab', source = currentTab?.focus, text = '') {
   if (!source) {
+    openingKind = kind
     native('open')
     return
   }
@@ -79,13 +90,14 @@ function opposite(id = currentTab?.focus) {
   } else add('shell', 'split', id)
 }
 function openFolder() {
+  openingKind = 'shell'
   native('open')
 }
 function openHome() {
   send({ op: 'open', folder: home })
 }
 function bounds() {
-  send({ op: 'bounds', width: desk.clientWidth, height: desk.clientHeight })
+  if (!waiting) send({ op: 'bounds', width: desk.clientWidth, height: desk.clientHeight })
 }
 function openShellInProject() {
   if (session) send({ op: 'open', folder: session.root, duplicate: true })
@@ -123,23 +135,20 @@ function agentMessage(tile, m) {
     case 'shell':
       add('shell', 'split', id)
       break
-    case 'draft': {
-      // Queue input before its send action. The durable writer also compares
-      // the submitted text with its saved version before allowing a turn.
-      tile.unsaved++
-      if (!send({ op: 'draft', id, text: m.text, base: m.base })) {
-        tile.unsaved--
-        tile.warning = true
-      }
-      tile.lastDraft = m.text
-      refreshStatus()
-      break
-    }
+    case 'draft':
+      return send({ op: 'draft', id, text: m.text, base: m.base })
+    case 'draftStatus':
+      return refreshStatus()
+    case 'reviewed':
+      return send({ op: 'reviewed', id })
+    case 'retry':
+      if (waiting) return native('retry')
+      return send({ op: 'action', id, data: m })
     case 'preferences':
       send({ op: 'preferences', id, value: m.value })
       break
     default:
-      send({ op: 'action', id, data: m })
+      return send({ op: 'action', id, data: m })
   }
 }
 function filePath(input) {
@@ -166,11 +175,11 @@ function refreshStatus() {
     ? [
         tile.kind === 'shell' ? 'Shell' : 'Agent',
         tile.status,
-        tile.warning
+        tile.view.draft?.failure
           ? 'Draft not saved'
-          : tile.unsaved
+          : tile.view.draft?.dirty
             ? 'Saving…'
-            : tile.kind === 'agent' && tile.view.draft
+            : tile.view.draft?.value
               ? 'Draft saved'
               : null,
         currentTab.zoom ? 'Zoomed' : null,
@@ -226,8 +235,6 @@ function createTile(pane) {
     name,
     statusEl,
     status: '',
-    unsaved: 0,
-    lastDraft: pane.draft,
   }
   const actions = el('span', 'actions')
   const other = button(
@@ -310,7 +317,9 @@ function createTile(pane) {
 }
 
 function renderBook(message) {
-  const previous = currentTab?.focus
+  const reconnected = waiting
+  waiting = false
+  fatalMessage = ''
   book = message.book
   mac = message.platform === 'macos'
   home = message.home
@@ -330,10 +339,7 @@ function renderBook(message) {
   for (const id of mounted) {
     const p = book.panes[id]
     const t = tiles.get(id) || createTile(p)
-    if (t.kind === 'agent' && !t.unsaved && t.view.draft !== p.draft) {
-      t.view.restore(p.draft)
-      t.lastDraft = p.draft
-    }
+    if (t.kind === 'agent') t.view.restore(p, message.sending?.includes(id), reconnected)
     renderHead(t)
   }
   $('boot').hidden = true
@@ -342,17 +348,12 @@ function renderBook(message) {
   $('tabs').hidden = !session
   renderTabs()
   place(message.geometry)
-  if (waiting) {
-    waiting = false
+  if (reconnected) {
+    bounds()
     for (const t of tiles.values()) if (t.kind === 'shell') t.view.reconnect()
   }
   refreshStatus()
-  if (message.focus && !dialogs.active && !dragging) {
-    requestAnimationFrame(() => {
-      if (currentTab?.focus !== previous || document.activeElement === document.body || message.focus)
-        focus()
-    })
-  }
+  if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
 }
 
 function place(map) {
@@ -969,17 +970,11 @@ function receive(event) {
     case 'notice':
       return toast(event.message)
     case 'fatal':
-      $('boot').hidden = true
-      return dialogs.busy(event.message, () => native('retry'))
-    case 'saved': {
-      const t = tiles.get(event.id)
-      if (t) {
-        t.unsaved = Math.max(0, t.unsaved - 1)
-        t.warning = false
-        refreshStatus()
-      }
+      fatalMessage = event.message
       break
-    }
+    case 'saveFailed':
+    case 'saved':
+      return tiles.get(event.id)?.view.saved(event)
     case 'terminal': {
       const t = tiles.get(event.id)
       if (t?.kind === 'shell') t.view.receive(event.event)
@@ -1027,7 +1022,7 @@ window.__native = (channel, value) => {
       .filter(Boolean)
     if (pending.length) return Promise.all(pending)
   }
-  if (channel === 'folder' && value) send({ op: 'open', folder: value })
+  if (channel === 'folder' && value) send({ op: 'open', folder: value, kind: openingKind })
   if (channel === 'paste' && value) {
     const target = tiles.get(pasteTarget)
     pasteTarget = null
@@ -1055,11 +1050,10 @@ window.__native = (channel, value) => {
     partial = ''
     decoder = new TextDecoder()
     for (const t of tiles.values()) {
-      if (t.kind === 'agent')
-        t.view.receive({ kind: 'offline', message: 'Disconnected from workspace.' })
+      if (t.kind === 'agent') t.view.detach()
       else t.view.receive({ type: 'exit', status: 'Connection lost. Reconnect the workspace.' })
     }
-    dialogs.busy(value, () => native('retry'))
+    dialogs.busy(fatalMessage || value, () => native('retry'))
   }
 }
 window.__packet = (channel, value) => {

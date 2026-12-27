@@ -94,7 +94,17 @@ fn reopen_uses_the_original_split_but_never_reverts_intervening_work() {
     let tree = book.tab().unwrap().tree.clone();
     edit(&mut book, Edit::Close { id: b });
     assert_eq!(book.tab().unwrap().tree.ids(), vec![a, c]);
+    edit(
+        &mut book,
+        Edit::Rename {
+            name: "Keep this title".into(),
+            session: false,
+        },
+    );
+    edit(&mut book, Edit::Zoom);
     edit(&mut book, Edit::Reopen { id: None });
+    assert!(book.tab().unwrap().zoom);
+    assert_eq!(book.tab().unwrap().name.as_deref(), Some("Keep this title"));
     assert_eq!(tree, book.tab().unwrap().tree);
     edit(&mut book, Edit::Close { id: b });
     let new = book

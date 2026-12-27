@@ -33,6 +33,10 @@ pub struct Pane {
     pub title: String,
     pub thread: Option<String>,
     pub draft: String,
+    /// Written before dispatch. A crash between sending and acknowledging a turn
+    /// must not look like an ordinary unsent draft when the workspace reopens.
+    #[serde(default)]
+    pub unconfirmed: bool,
     #[serde(default)]
     pub preferences: Option<serde_json::Value>,
     #[serde(default)]
@@ -52,6 +56,7 @@ impl Pane {
             title,
             thread: None,
             draft: String::new(),
+            unconfirmed: false,
             preferences: None,
             started: false,
         }
@@ -335,11 +340,15 @@ impl Book {
     }
 
     pub fn open(&mut self, root: PathBuf, duplicate: bool) -> Id {
+        self.open_with(root, duplicate, Kind::Shell)
+    }
+
+    pub fn open_with(&mut self, root: PathBuf, duplicate: bool, kind: Kind) -> Id {
         if !duplicate && let Some(session) = self.sessions.iter().find(|s| s.root == root) {
             self.active = Some(session.id);
             return session.tab().focus;
         }
-        let pane = Pane::new(Kind::Shell, root.clone());
+        let pane = Pane::new(kind, root.clone());
         let id = pane.id;
         self.panes.insert(id, pane);
         let tab = Tab::new(id);
@@ -507,7 +516,7 @@ impl Book {
         self.active = Some(session.id);
         if let Some(tab) = session.tabs.iter_mut().find(|t| t.id == old.tab.id) {
             if Some(&tab.tree) == old.remainder.as_ref() {
-                *tab = old.tab;
+                tab.tree = old.tab.tree;
                 tab.focus = old.pane;
             } else {
                 // A later edit owns the current shape. Insert without undoing it.

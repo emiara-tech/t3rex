@@ -1,7 +1,7 @@
 // One process per app, one authenticated T3 connection, independent thread subscriptions.
 // Only the native host may open/close a pane or choose the folder.
 import { createInterface } from 'node:readline'
-import { Connection, localOptions, startServer, ServerMissing } from './t3/connection.ts'
+import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
 import { available, status, isWorking } from './t3/state.ts'
 import type { Selection, Runtime, Interaction, Decision } from './t3/types.ts'
@@ -373,6 +373,11 @@ async function action(p: Pane, m: Action) {
   }
 }
 async function route(m: Action) {
+  if (m.kind === 'sync') {
+    for (const p of panes.values()) snapshot(p)
+    if (!live) void connect()
+    return
+  }
   const last = panes.get(m.id)
   if (m.kind === 'open' || m.kind === 'close') {
     last?.client?.stop()
@@ -417,7 +422,12 @@ async function route(m: Action) {
     snapshot(last)
     emit(last, { kind: 'ok', nonce: m.nonce })
   } catch (e) {
-    emit(last, { kind: 'error', nonce: m.nonce, message: (e as Error).message })
+    emit(last, {
+      kind: 'error',
+      nonce: m.nonce,
+      message: (e as Error).message,
+      uncertain: e instanceof RequestTimeout,
+    })
   } finally {
     last.busy = false
   }

@@ -2,6 +2,7 @@
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import { existsSync } from 'node:fs'
 
 const write = (data) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...data }) + '\n')
 const reply = (id, result = {}) => {
@@ -46,7 +47,8 @@ async function processMessage({ method, id, params = {}, result }) {
   }
   const sessionId = params.sessionId || randomUUID()
   const update = (data) => write({ method: 'session/update', params: { sessionId, update: data } })
-  const chunk = (text) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+  const chunk = (text) =>
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
   switch (method) {
     case 'initialize':
       return reply(id, {
@@ -100,7 +102,11 @@ async function processMessage({ method, id, params = {}, result }) {
             chunk(
               '## Integration check\n\n**Both clients** can see the same thread.\n\n| Client | State |\n| --- | --- |\n| Shell | Ready |\n| T3 Code | Connected |\n\n```ts title=connection.ts\nconst connected = true;\n```\n\n',
             )
-            await delay(1500, null, { signal })
+            // Keep the turn open until the test has observed both the native
+            // selection and the move. This also works on slow CI renderers.
+            const deadline = Date.now() + 30_000
+            while (!existsSync(process.argv[2]) && Date.now() < deadline)
+              await delay(60, null, { signal })
             chunk(
               '- [x] Verify [example.txt](./example.txt)\n- [ ] Inspect the diff\n\n![Local](./example.png)\n\n$E=mc^2$\n\n```diff\n- stale\n+ live\n```',
             )
