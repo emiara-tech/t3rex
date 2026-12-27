@@ -23,7 +23,7 @@ Use **Options** to refresh the model list in the current checkout. The permissio
 
 ## Try a package
 
-Use the artifacts from a successful [Desktop branch run](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml?query=branch%3Aexpo-exact) or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
+Run the [Desktop workflow](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml) manually to publish Linux and macOS artifacts, or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
 
 - **Ubuntu 24.04 amd64** · In the directory with the checksums and packages, run `sha256sum -c SHA256SUMS` and install the matching `.deb` with `sudo apt install ./T3Rex-*-ubuntu-24.04-amd64.deb`. Open T3Rex Experimental from the menu or run `t3rex-experimental "$PWD"`. The package supplies an AppArmor profile for the installed WebKit host. The sandbox stays enabled.
 - **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental "$PWD"`. Keep the directory together. This needs compatible glibc, GTK 4, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.

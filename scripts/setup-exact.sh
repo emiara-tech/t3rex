@@ -20,8 +20,10 @@ fi
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 # This Contract app links native views. Exact's optional web and TypeScript
 # toolchain is not used by either desktop build.
-(cd "$src" && cargo build --locked -p exact-cli --bin exact)
-cp "$src/target/debug/exact" "$bin/exact"
+if [[ ${EXACT_CLI_CACHED:-false} != true || ! -x "$bin/exact" ]]; then
+  (cd "$src" && cargo build --locked -p exact-cli --bin exact)
+  cp "$src/target/debug/exact" "$bin/exact"
+fi
 if [[ $(uname) == Linux ]]; then
   scripts/linux-sdk.sh "$src" "$bin"
 elif [[ $(uname) == Darwin ]]; then
