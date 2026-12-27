@@ -227,6 +227,7 @@ struct Studio<'a> {
     book: Book,
     bounds: Rect,
     terms: HashMap<Id, Terminal>,
+    media: HashMap<Id, crate::media::Root>,
     bridge: Option<Bridge>,
     retry: Instant,
     tx: Tx,
@@ -277,6 +278,7 @@ impl Studio<'_> {
 
     fn offline(&mut self, why: &str) -> Result<()> {
         self.bridge.take();
+        self.media.clear();
         if !self.submissions.is_empty() {
             self.submissions.clear();
             self.snapshot(false)?;
@@ -290,6 +292,7 @@ impl Studio<'_> {
 
     fn changed(&mut self, focus: bool) -> Result<()> {
         self.terms.retain(|id, _| self.book.locate(*id).is_some());
+        self.media.retain(|id, _| self.book.locate(*id).is_some());
         self.snapshot(focus)?;
         self.connect_agents()
     }
@@ -450,7 +453,7 @@ impl Studio<'_> {
         Ok(())
     }
 
-    fn response(&mut self, gen_id: Id, data: Value) -> Result<()> {
+    fn response(&mut self, gen_id: Id, mut data: Value) -> Result<()> {
         if !self.bridge.as_ref().is_some_and(|b| b.generation == gen_id) {
             return Ok(());
         }
@@ -458,7 +461,16 @@ impl Studio<'_> {
         let Some(pane) = self.book.panes.get(&id) else {
             return Ok(());
         };
+        if self.book.locate(id).is_none() || pane.kind != Kind::Agent {
+            return Ok(());
+        }
+        // The browser gets display data only. Directory identity comes from the
+        // adapter that bound the conversation and never from a Markdown link.
+        let root = data.as_object_mut().and_then(|o| o.remove("media"));
         let kind = data["kind"].as_str().unwrap_or_default();
+        if kind == "offline" || kind == "state" {
+            self.media.remove(&id);
+        }
         if kind == "open" {
             if let Some(thread) = data["thread"].as_str() {
                 return self.page(Op::Resume {
@@ -495,6 +507,13 @@ impl Studio<'_> {
                 next.panes.insert(id, p);
                 self.save(next)?;
                 self.snapshot(false)?;
+            }
+            if let Some(root) = root.filter(|v| !v.is_null()) {
+                let root: crate::media::Root = serde_json::from_value(root)?;
+                let pane = &self.book.panes[&id];
+                if pane.thread.is_some() && root.path == pane.folder {
+                    self.media.insert(id, root);
+                }
             }
         } else if matches!(kind, "error" | "ok") {
             if let Some((nonce, text)) = self.submissions.get(&id)
@@ -596,13 +615,17 @@ impl Studio<'_> {
                 Ok(())
             }
             Op::Image { id, path, ticket } => {
-                let url = crate::media::data(&self.folder(id)?, &path).ok();
+                let url = self.media.get(&id).and_then(|root| root.data(&path).ok());
                 emit(json!({"op":"image","ticket":ticket,"url":url}))
             }
             Op::Reveal { .. } | Op::Browse { .. } if self.peer.is_some() => {
                 bail!("Opening desktop applications is disabled on remote hosts.")
             }
-            Op::Reveal { id, path } => crate::media::reveal(&self.folder(id)?, &path),
+            Op::Reveal { id, path } => self
+                .media
+                .get(&id)
+                .context("Connect to the checkout to show this file.")?
+                .reveal(&path),
             Op::Browse { url } => crate::media::browse(&url),
             other => {
                 let mut next = self.book.clone();
@@ -801,6 +824,7 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
         book,
         bounds: Rect::window(1050., 660.),
         terms: HashMap::new(),
+        media: HashMap::new(),
         bridge: None,
         retry: Instant::now(),
         tx,

@@ -176,6 +176,10 @@ function snapshot(p: Pane) {
   emit(p, {
     kind: 'state',
     path,
+    media:
+      t && v?.loaded && p.target
+        ? { path, canonical: p.target.canonical, identity: p.target.identity }
+        : null,
     unavailable: !p.target || (!p.thread && !p.source),
     project: project?.title ?? null,
     title: t?.title ?? (p.thread ? 'Loading…' : 'New agent'),

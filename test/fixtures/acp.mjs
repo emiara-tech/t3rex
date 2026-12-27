@@ -157,6 +157,17 @@ async function processMessage({ method, id, params = {}, result }) {
             chunk(
               '- [x] Verify [example.txt](./example.txt)\n- [ ] Inspect the diff\n\n![Local](./example.png)\n\n$E=mc^2$\n\n```diff\n- stale\n+ live\n```',
             )
+            chunk(
+              [
+                '',
+                '![Outside](../outside.png) ![Symlink](./link.png) ![Vector](./unsafe.svg)',
+                '![Remote](https://images.example.invalid/pixel.png)',
+                '[Public link](https://example.invalid/read) [Private link](https://private@example.invalid/)',
+                '[Invalid](javascript:void%280%29) [System](file:///etc/passwd)',
+                '<img src="https://images.example.invalid/fake" onerror="window.renderedUnsafe=true">',
+                '<script>window.renderedUnsafe=true</script>',
+              ].join('\n\n'),
+            )
           } else {
             chunk('## Integration check\n\n')
             await delay(text.includes('hold-open') ? 20000 : 250, null, { signal })

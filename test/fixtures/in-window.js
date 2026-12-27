@@ -15,6 +15,10 @@
   }
   window.addEventListener('error', (e) => failed(e.message))
   window.addEventListener('unhandledrejection', (e) => failed(e.reason))
+  const blockedRequests = []
+  document.addEventListener('securitypolicyviolation', (e) => {
+    if (/^https?:/i.test(e.blockedURI)) blockedRequests.push(e.violatedDirective)
+  })
   async function until(label, check, timeout = 16000) {
     const end = Date.now() + timeout
     do {
@@ -208,11 +212,34 @@
         find('article.answer input:checked') &&
         find('article.answer .language-diff'),
     )
+    const reply = find('article.answer')
+    await until('rejected local images', () =>
+      ['Outside', 'Symlink', 'Vector'].every((label) => {
+        const img = reply.querySelector('img[alt="' + label + '"]')
+        return img && !img.hasAttribute('src') && img.title.includes('unavailable')
+      }),
+    )
+    if (window.renderedUnsafe || reply.querySelector('script, iframe, object, [onerror], [onload]'))
+      throw Error('Untrusted content escaped the Markdown sanitizer')
+    if (blockedRequests.length || reply.querySelectorAll('[src]').length !== 1)
+      throw Error('Markdown attempted to load an external resource ' + blockedRequests.join(', '))
+    const urls = [...reply.querySelectorAll('[href]')].map((node) => node.getAttribute('href')).sort()
+    if (urls.join(' ') !== 'https://example.invalid/read https://images.example.invalid/pixel.png')
+      throw Error('Unexpected destinations in rendered links')
+    report('sanitized')
     if (find('#prompt').value) throw Error('Acknowledged prompt remained in editor')
     if (find('#effort').value !== 'high') throw Error('Lost selected reasoning level')
     report('selection', point(find('#prompt')))
     if (!mac) await until('selected text copied', () => !selection.toString())
     selection.removeAllRanges()
+    await until('complete response after selection', () => {
+      const reply = find('article.answer')
+      return (
+        reply.querySelectorAll('strong').length === 1 &&
+        reply.querySelector('img')?.naturalWidth &&
+        reply.textContent.includes('Public link')
+      )
+    })
     input('check-approval')
     const prompt = find('#prompt')
     prompt.dispatchEvent(

@@ -39,6 +39,8 @@ type AgentEvent = {
 
 export type Event = {
   op: string
+  ticket?: string
+  url?: string | null
   remote?: string
   platform?: string
   id: string

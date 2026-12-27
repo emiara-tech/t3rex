@@ -33,6 +33,7 @@ const safe = {
 }
 function block(source, user, send) {
   const el = document.createElement('div')
+  const paths = new WeakMap()
   try {
     if (!ready) {
       init(new WebAssembly.Module(wasm))
@@ -42,19 +43,33 @@ function block(source, user, send) {
       source,
       user ? { ...options, singleTilde: false, math: false, leadingWhitespace: true } : options,
     )
-    el.append(purify.sanitize(decoder.decode(raw), safe))
+    const fragment = purify.sanitize(decoder.decode(raw), safe)
+    // Keep the sanitized nodes inert until all resource attributes have
+    // been removed. Even a detached element can cause WebKit to fetch a URL.
+    for (const item of fragment.querySelectorAll('[src]')) {
+      if (item.localName === 'img') paths.set(item, item.getAttribute('src'))
+      item.removeAttribute('src')
+    }
+    for (const item of fragment.querySelectorAll('[href]')) {
+      if (item.localName === 'a') paths.set(item, item.getAttribute('href'))
+      item.removeAttribute('href')
+    }
+    for (const item of fragment.querySelectorAll('[fill], [stroke]')) {
+      for (const attr of ['fill', 'stroke'])
+        if (/url\s*\(/i.test(item.getAttribute(attr))) item.removeAttribute(attr)
+    }
+    el.append(fragment)
   } catch {
     el.textContent = source
     el.className = 'plain'
     return el
   }
   for (const img of el.querySelectorAll('img')) {
-    const path = img.getAttribute('src') || ''
-    img.removeAttribute('src')
+    const path = paths.get(img) || ''
     if (!path || /^[a-z][\w+.-]*:/i.test(path) || path.startsWith('//')) {
       const a = document.createElement('a')
       a.textContent = img.alt || 'Image'
-      if (/^https?:\/\//i.test(path)) a.href = path
+      if (/^https?:\/\//i.test(path)) paths.set(a, path)
       img.replaceWith(a)
       continue
     }
@@ -64,7 +79,7 @@ function block(source, user, send) {
       kind: 'image',
       path,
       done: (url) => {
-        if (url) img.src = url
+        if (url && /^data:image\/(?:png|jpeg|webp|gif);base64,/.test(url)) img.src = url
         else img.title = 'This image is unavailable or outside the checkout.'
       },
     })
@@ -77,8 +92,7 @@ function block(source, user, send) {
     box.disabled = true
   }
   for (const link of el.querySelectorAll('a')) {
-    const target = link.getAttribute('href') || ''
-    link.removeAttribute('href')
+    const target = paths.get(link) || ''
     if (/^https?:\/\//i.test(target)) {
       let destination
       try {
@@ -169,7 +183,25 @@ function patchView(source, send) {
 export function markdown(text, user = false, previous, send, selected) {
   const out = previous || document.createElement('article')
   out.className = user ? 'user' : 'answer'
-  const parts = user ? handoffParts(text) : [{ source: text, patch: false }]
+  // Late syntax (HTML, repeated headings, reference links) can make T3's
+  // parser combine previously separate blocks. Keep the selected prefix
+  // intact and render only the new suffix until the selection is cleared.
+  let frozen = 0
+  if (selected && !user) {
+    const existing = Array.from(out.children)
+    frozen = existing.findLastIndex((node) => selected.intersectsNode(node)) + 1
+    const prefix = existing
+      .slice(0, frozen)
+      .map((node) => node.source)
+      .join('')
+    if (!text.startsWith(prefix)) return out
+    if (prefix && text.length > prefix.length && !prefix.endsWith('\n\n')) {
+      const end = text.indexOf('\n\n', prefix.length - 1)
+      if (end === -1) return out
+      text = text.slice(end + 2)
+    } else text = text.slice(prefix.length)
+  }
+  const parts = user ? handoffParts(text) : text ? [{ source: text, patch: false }] : []
   const blocks = parts.flatMap((part) => {
     if (part.patch) return [part]
     return (splitMarkdownBlocks(part.source) || [part.source]).map((source) => ({
@@ -177,7 +209,8 @@ export function markdown(text, user = false, previous, send, selected) {
       patch: false,
     }))
   })
-  for (const [index, { source, patch }] of blocks.entries()) {
+  for (const [offset, { source, patch }] of blocks.entries()) {
+    const index = frozen + offset
     const existing = out.children[index]
     if (existing?.source === source && existing.classList.contains('patch') === patch) continue
     if (existing && selected?.intersectsNode(existing)) continue
@@ -220,7 +253,7 @@ export function markdown(text, user = false, previous, send, selected) {
     existing.className = next.className
     existing.source = source
   }
-  while (out.children.length > blocks.length && !selected?.intersectsNode(out.lastElementChild))
+  while (out.children.length > frozen + blocks.length && !selected?.intersectsNode(out.lastElementChild))
     out.lastElementChild.remove()
   return out
 }

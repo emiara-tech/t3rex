@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFile, cp, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { copyFile, cp, chmod, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -105,6 +105,9 @@ test(
         'base64',
       ),
     )
+    await copyFile(join(cwd, 'example.png'), join(root, 'outside.png'))
+    await symlink('../outside.png', join(cwd, 'link.png'))
+    await writeFile(join(cwd, 'unsafe.svg'), '<svg onload="window.renderedUnsafe=true"/>')
     await writeFile(records, '')
     const snapshots = process.env.T3REX_TEST_OUTPUT
     if (snapshots) await mkdir(snapshots, { recursive: true })
@@ -341,6 +344,7 @@ test(
     if (!mac) xdo('key', 'ctrl+b', 's')
     await stageReached('swapped')
     await writeFile(join(root, 'resume-stream'), 'ready')
+    await stageReached('sanitized')
     const prompt = await stageReached('selection')
     await snap('answer')
     if (!mac) {

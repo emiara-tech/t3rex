@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { join, dirname, resolve } from 'node:path'
 import { copyFile, mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { stopShell } from './fixtures/shell.ts'
 import { isolated, until } from './fixtures/connect.ts'
 import { studio } from './fixtures/studio.ts'
@@ -310,6 +311,27 @@ test(
         assert.equal(unsafe.kind, 'error')
         assert.match(unsafe.message, /permissions changed/)
         assert.equal(t3.directory.threads.size, 2)
+        const image =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        const preview = async (id: string) => {
+          const ticket = randomUUID()
+          const from = service.send({ op: 'image', id, path: 'preview.png', ticket })
+          return (await service.wait('preview', (e) => e.op === 'image' && e.ticket === ticket, from))
+            .url
+        }
+        assert.ok(!Object.hasOwn(reply, 'media'), 'Directory identity must stay in the service')
+        await writeFile(join(topic, 'preview.png'), Buffer.from(image, 'base64'))
+        assert.equal(await preview(next.id), 'data:image/png;base64,' + image)
+        assert.equal(await preview(extra.id), null, 'An unrelated pane must not authorize an image')
+        await rename(topic, topic + '.original')
+        await mkdir(topic)
+        try {
+          await writeFile(join(topic, 'preview.png'), Buffer.from(image, 'base64'))
+          assert.equal(await preview(next.id), null, 'Replacement checkout must not supply images')
+        } finally {
+          await rename(topic, topic + '.replacement')
+          await rename(topic + '.original', topic)
+        }
       },
     )
   },

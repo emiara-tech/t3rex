@@ -133,10 +133,13 @@ function agentMessage(tile, m) {
       browse(m.url)
       break
     case 'image': {
-      if (images.size > 100) return
+      if (images.size >= 100 || waiting) return m.done(null)
       const ticket = uid()
       images.set(ticket, { id, done: m.done })
-      send({ op: 'image', id, ticket, path: filePath(m.path) })
+      if (!send({ op: 'image', id, ticket, path: filePath(m.path) })) {
+        images.delete(ticket)
+        m.done(null)
+      }
       break
     }
     case 'reveal':
@@ -1069,6 +1072,8 @@ window.__native = (channel, value) => {
   }
   if (channel === 'stopped') {
     pasteTarget = null
+    for (const pending of images.values()) pending.done(null)
+    images.clear()
     $('boot').hidden = true
     waiting = true
     partial = ''
