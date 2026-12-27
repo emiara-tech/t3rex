@@ -24,5 +24,16 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 cp "$src/target/debug/exact" "$bin/exact"
 if [[ $(uname) == Linux ]]; then
   scripts/linux-sdk.sh "$src" "$bin"
+elif [[ $(uname) == Darwin ]]; then
+  # Exact builds Apple archives offline. A CLI build alone leaves out
+  # dependencies used by the native host and the release standard library.
+  (
+    cd "$src"
+    cargo fetch --locked
+    # Match the pinned Exact catalogue's build-std bootstrap. Restrict it to
+    # fetching the locked rust-src manifest with the pinned compiler.
+    RUSTC_BOOTSTRAP=1 cargo fetch --locked --target aarch64-apple-darwin \
+      --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
+  )
 fi
 "$bin/exact" --version
