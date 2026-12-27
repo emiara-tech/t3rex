@@ -296,6 +296,34 @@
       await until('composed characters in draft', () => find('#prompt').value === 'Keep unsent λé🌱λ')
       if (find('#activity').textContent) throw Error('GTK composition submitted a turn')
       report('ime-committed')
+      const edited = 'Keep unsent λé🌱λ and edit'
+      await until('paste into the composer', () => find('#prompt').value === edited)
+      report('pasted-text')
+      await until('undo in the composer', () => find('#prompt').value === 'Keep unsent λé🌱λ')
+      report('undone')
+      await until('redo in the composer', () => find('#prompt').value === edited)
+      if (!tile('shell') || find('#activity').textContent)
+        throw Error('Editing the prompt triggered a workspace action')
+      report('redone')
+      prefix('t')
+      await until('another composer', () => agent() && agent() !== root && find('#prompt'))
+      find('#prompt').focus()
+      // Native undo normally targets the last edited field in the document,
+      // which can be the hidden prompt. No field has been edited in this tab.
+      document.execCommand('undo')
+      if (find('#prompt').value || root.querySelector('#prompt').value !== edited)
+        throw Error('Native undo escaped its pane')
+      report('new-composer')
+      await until('paste in new pane', () => find('#prompt').value === ' and edit')
+      report('second-paste')
+      await until(
+        'undo saved in new pane',
+        () => !find('#prompt').value && find('#prompt').getAttribute('aria-busy') === 'false',
+      )
+      prefix('x')
+      await until('original composer', () => agent() === root)
+      if (find('#prompt').value !== edited) throw Error('Undo escaped its pane')
+      report('separate-edits')
     }
     input('check-approval')
     const prompt = find('#prompt')

@@ -3,7 +3,8 @@ import { desktopJson } from '../src/desktop.ts'
 import { createTerminal } from './terminal.js'
 import { el, icon, button } from './icons.js'
 import { panels } from './panels.js'
-import { commitCharacter, composing } from './keyboard.js'
+import { composing } from './keyboard.js'
+import { commitCharacter, editShortcut, installEditing } from './editing.js'
 
 const $ = (id) => document.getElementById(id)
 const desk = $('desk')
@@ -1095,6 +1096,7 @@ function handlePrefix(e, k) {
 }
 function keyAction(e, predict = false) {
   if (composing(e)) return false
+  if (!predict && !prefix && !repeat && editShortcut(e, mac)) return true
   const k = e.key.toLowerCase()
   if (dialogs.active) return predict || dialogs.key(e)
   if (prefix || repeat) return predict || handlePrefix(e, k)
@@ -1135,6 +1137,7 @@ function reserved(e) {
   if (e.type === 'keyup') return false
   return keyAction(e, true)
 }
+installEditing()
 window.addEventListener('keypress', commitCharacter, true)
 window.addEventListener(
   'keydown',

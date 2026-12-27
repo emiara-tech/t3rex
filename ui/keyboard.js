@@ -18,26 +18,3 @@ export function onReturn(field, accept) {
   field.addEventListener('keydown', handle)
   field.addEventListener('keypress', handle)
 }
-
-export function commitCharacter(e) {
-  if (e.key !== 'Enter' || e.charCode === 13 || composing(e) || !awaitCharacter(e)) return
-  const field = e.composedPath()[0]
-  if (
-    !(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) ||
-    field.closest('.xterm') ||
-    field.readOnly ||
-    field.selectionStart == null
-  )
-    return
-  // WebKit would insert a line break for this keypress. Use the editor
-  // command to preserve undo, selection and the usual input event.
-  e.preventDefault()
-  if (e.charCode < 32 || e.charCode === 127) return
-  const data = String.fromCodePoint(e.charCode)
-  if (!document.execCommand('insertText', false, data)) {
-    field.setRangeText(data, field.selectionStart, field.selectionEnd, 'end')
-    field.dispatchEvent(
-      new InputEvent('input', { data, bubbles: true, composed: true, inputType: 'insertText' }),
-    )
-  }
-}

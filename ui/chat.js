@@ -1,5 +1,6 @@
 import { markdown } from './markdown.js'
 import { onReturn } from './keyboard.js'
+import { resetEditing } from './editing.js'
 import { threadHistory } from './history.js'
 import { DraftBuffer } from '../src/draft.ts'
 import { decodeFrame } from '../src/t3/frames.ts'
@@ -176,6 +177,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
       const start = edit.selectionStart,
         end = edit.selectionEnd
       const appending = edit.value && draft.value.startsWith(edit.value)
+      resetEditing(edit)
       edit.value = draft.value
       if (appending) edit.setSelectionRange(start, end)
       resize()
@@ -838,6 +840,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
       return
     }
     if (m.kind === 'insert') {
+      resetEditing(edit)
       edit.value += (edit.value ? '\n\n' : '') + m.text
       edit.oninput()
       edit.focus()
