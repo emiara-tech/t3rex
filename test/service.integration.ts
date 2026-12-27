@@ -23,6 +23,22 @@ test(
     const bin = join(root, 'test-helpers')
     const exe = join(bin, 't3rex-core')
     const state = join(profile, 'workspace.json')
+    const cli = join(root, 'observe-cli')
+    await writeFile(
+      cli,
+      [
+        '#!/bin/sh',
+        'if [ "$1 $2 $3" = "auth session issue" ]; then',
+        '  for scope do',
+        '    case "$scope" in orchestration:read|orchestration:operate) echo "$scope" >> "$HOME/scopes";; esac',
+        '  done',
+        'fi',
+        'if [ "$1 $2 $3" = "auth session revoke" ]; then echo revoked >> "$HOME/scopes"; fi',
+        'exec "$FIXTURE_CLI" "$@"',
+        '',
+      ].join('\n'),
+      { mode: 0o700 },
+    )
     const env = {
       HOME: root,
       SHELL: '/bin/sh',
@@ -30,7 +46,8 @@ test(
       LANG: 'en_US.UTF-8',
       TMPDIR: process.env.TMPDIR,
       GIT_CONFIG_NOSYSTEM: '1',
-      T3REX_CLI: options.cli,
+      T3REX_CLI: cli,
+      FIXTURE_CLI: options.cli,
       T3CODE_HOME: options.home,
       T3REX_HOME: profile,
       T3CODE_NO_ANALYTICS: '1',
@@ -66,6 +83,23 @@ test(
     service = studio(exe, env)
     const { sessions } = await service.book()
     assert.equal(sessions.length, 0)
+    await t.test(
+      'the project picker works without an agent pane and only requests read access',
+      async () => {
+        const projects = await service.wait(
+          'project directory',
+          (e) => e.op === 'projects',
+          service.send({ op: 'projects' }),
+        )
+        assert.ok(
+          projects.locations?.some((v) => v.path === cwd && !v.worktree && !v.count),
+          projects.message,
+        )
+        assert.equal(await readFile(join(root, 'scopes'), 'utf8'), 'orchestration:read\nrevoked\n')
+        assert.equal(t3.directory.threads.size, 0)
+        assert.equal((await service.book()).sessions.length, 0)
+      },
+    )
     await t.test('only the profile owner can open its store', async () => {
       const second = studio(exe, env)
       try {
@@ -327,6 +361,19 @@ test(
         await until(
           'T3 existing worktree',
           () => t3.directory.threads.get(reply.thread!)?.worktreePath === topic,
+        )
+        const access = await readFile(join(root, 'scopes'), 'utf8')
+        const projects = await service.wait(
+          'listing an active worktree',
+          (e) => e.op === 'projects',
+          service.send({ op: 'projects' }),
+        )
+        assert.ok(projects.locations?.some((v) => v.path === topic && v.worktree && v.count === 1))
+        assert.ok(projects.locations?.some((v) => v.path === cwd && !v.worktree && v.count === 1))
+        assert.equal(
+          await readFile(join(root, 'scopes'), 'utf8'),
+          access,
+          'Use the existing pane connection',
         )
         const result = await service.book(
           (b) => Object.keys(b.panes).length === 4,

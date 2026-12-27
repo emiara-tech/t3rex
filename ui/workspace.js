@@ -95,6 +95,44 @@ function opposite(id = currentTab?.focus) {
 function openFolder() {
   return chooseFolder('shell')
 }
+let projectPicker
+function t3Projects() {
+  if (!book || waiting) return
+  projectPicker = dialogs.loading('T3 projects', 'Reading projects and worktrees…')
+  send({ op: 'projects' })
+}
+function showProjects({ locations, message }) {
+  const finish = projectPicker
+  projectPicker = undefined
+  if (!finish?.(message || (!locations?.length && 'No T3 projects found. Open a project folder first.')))
+    return
+  const open = new Map(book.sessions.map((s) => [s.root, s]))
+  if (session) open.set(session.root, session)
+  dialogs.choose(
+    'T3 projects',
+    locations.map(({ title, path, branch, worktree, count }) => {
+      const existing = open.get(path)
+      const name = worktree ? title + ' · ' + (branch || path.split('/').at(-1)) : title
+      const description = [label(path), count + (count === 1 ? ' conversation' : ' conversations')].join(
+        ' · ',
+      )
+      const select = existing
+        ? () => action('session', { id: existing.id })
+        : () => send({ op: 'open', folder: path, kind: 'agent' })
+      return {
+        ...item(
+          name,
+          worktree ? 'branch' : 'project',
+          select,
+          existing ? 'Resume' : 'Open',
+          '',
+          description,
+        ),
+        active: session && session.id === existing?.id,
+      }
+    }),
+  )
+}
 async function chooseFolder(kind) {
   if (!book || waiting) return
   if (!remote) {
@@ -706,6 +744,7 @@ async function rename(project, tab = currentTab) {
 function sessions() {
   dialogs.choose('Sessions', [
     item('Open project folder…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O'),
+    item('T3 projects and worktrees…', 'project', t3Projects, 'Ctrl B  D'),
     item('New session in this folder', 'plus', openShellInProject),
     ...book.sessions.map((s) => ({
       ...item(
@@ -855,6 +894,7 @@ function splitMenu() {
 function palette() {
   dialogs.choose('Commands', [
     item('Open a project…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O', 'Workspace'),
+    item('T3 projects and worktrees…', 'project', t3Projects, 'Ctrl B  D'),
     item('Switch sessions…', 'project', sessions, 'Ctrl B  W'),
     ...requests().map((t) =>
       item(
@@ -909,6 +949,7 @@ function guide() {
     ),
     item('Open the command palette', 'list', palette, mac ? '⌘⇧P' : 'Ctrl Shift P'),
     item('Switch session', 'folder', sessions, 'Ctrl B  W'),
+    item('T3 projects and worktrees', 'project', t3Projects, 'Ctrl B  D'),
     item('Next agent request', 'agent', nextRequest, 'Ctrl B  I'),
     ...['left', 'down', 'up', 'right'].map((edge, i) =>
       item(
@@ -944,6 +985,7 @@ let commandHandlers = {
   keys: guide,
 }
 $('choose-project').onclick = openFolder
+$('t3-projects').onclick = t3Projects
 $('home-shell').onclick = openHome
 $('recover').onclick = closedPanes
 $('requests').onclick = nextRequest
@@ -1028,6 +1070,7 @@ function handlePrefix(e, k) {
       a: () => (active()?.kind === 'shell' ? opposite() : add('agent', 'split')),
       z: () => action('zoom'),
       w: sessions,
+      d: t3Projects,
       i: nextRequest,
       '-': () => add('shell', e.shiftKey ? 'split' : 'below'),
       _: () => add('shell', 'split'),
@@ -1109,6 +1152,8 @@ function receive(event) {
   switch (event.op) {
     case 'book':
       return renderBook(event)
+    case 'projects':
+      return showProjects(event)
     case 'geometry':
       return place(event.geometry)
     case 'notice':
@@ -1190,6 +1235,7 @@ window.__native = (channel, value) => {
   }
   if (channel === 'stopped') {
     pasteTarget = null
+    projectPicker = undefined
     for (const pending of images.values()) pending.done(null)
     images.clear()
     $('boot').hidden = true

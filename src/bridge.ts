@@ -39,6 +39,7 @@ type Action = {
   nonce: string
   item: string
   page?: number
+  ticket?: string
   target?: string
   revision?: string
 }
@@ -68,6 +69,24 @@ let live: T3 | undefined,
   connecting = false,
   closing = false
 let retry: NodeJS.Timeout | undefined
+// Closing the last pane can race an in-progress CLI grant. Let pending
+// connections complete and release their grants before exiting the adapter.
+const opening = new Set<Promise<Connection>>()
+async function openConnection(readOnly = false) {
+  const task = Connection.connect({ ...localOptions(), readOnly })
+  opening.add(task)
+  try {
+    const rpc = await task
+    if (closing) {
+      await rpc.close()
+      throw Error('Workspace closed.')
+    }
+    return rpc
+  } finally {
+    opening.delete(task)
+  }
+}
+let browsing: Connection | undefined
 function emit(p: Pane, payload: object) {
   if (panes.get(p.id) === p) process.stdout.write(JSON.stringify({ id: p.id, ...payload }) + '\n')
 }
@@ -261,7 +280,7 @@ async function connect() {
   connecting = true
   clearTimeout(retry)
   try {
-    const rpc = (socket = await Connection.connect(localOptions()))
+    const rpc = (socket = await openConnection())
     const master = new T3(rpc)
     await master.start()
     if (closing) {
@@ -461,7 +480,39 @@ async function action(p: Pane, m: Action) {
       throw Error('Unsupported action.')
   }
 }
+async function projectLocations() {
+  if (live) return live.directory.locations()
+  // A shell-only workspace has no persistent T3 connection. Never start
+  // a server or acquire operate permissions just to browse existing roots.
+  const rpc = (browsing = await openConnection(true))
+  const reader = new T3(rpc, undefined, true)
+  const timeout = setTimeout(() => void rpc.close(), 12_000)
+  try {
+    await reader.start()
+    return reader.directory.locations()
+  } finally {
+    clearTimeout(timeout)
+    reader.stop()
+    await rpc.close()
+    if (browsing === rpc) browsing = undefined
+  }
+}
+
 async function route(m: Action) {
+  if (m.kind === 'projects') {
+    const result = { kind: 'projects', ticket: m.ticket }
+    try {
+      const locations = await projectLocations()
+      process.stdout.write(JSON.stringify({ ...result, locations }) + '\n')
+    } catch (err) {
+      const message =
+        err instanceof ServerMissing
+          ? 'T3 Code is offline. Open an agent pane to connect or start the server.'
+          : 'Could not read T3 projects. Check the connection and try again.'
+      process.stdout.write(JSON.stringify({ ...result, message }) + '\n')
+    }
+    return
+  }
   if (m.kind === 'sync') {
     for (const p of panes.values()) {
       if (p.frames) p.frames = new FrameEncoder()
@@ -569,11 +620,16 @@ lines.on('line', (line) => {
   }
 })
 async function shutdown() {
+  if (closing) return
   closing = true
   clearTimeout(retry)
   live?.stop()
   for (const p of panes.values()) p.client?.stop()
-  await socket?.close()
+  await Promise.allSettled([
+    socket?.close(),
+    browsing?.close(),
+    ...[...opening].map(async (p) => (await p).close()),
+  ])
   process.exit(0)
 }
 lines.on('close', shutdown)

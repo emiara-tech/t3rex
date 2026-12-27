@@ -178,6 +178,18 @@
     const root = agent(),
       pane = tile('agent')
     if (!mac) await manipulate(pane)
+    prefix('d')
+    const projectRow = () =>
+      [...document.querySelectorAll('[aria-label="T3 projects"] .choice')].find(
+        (el) => el.textContent.includes('Test Project') && el.textContent.includes('105 conversations'),
+      )
+    await until('T3 project picker', projectRow)
+    if (projectRow().textContent.includes('History sample')) throw Error('Picker leaked thread content')
+    projectRow().click()
+    await until('existing session from T3', () => !document.querySelector('.panel') && agent() === root)
+    if (!find('#prompt').value.includes('+piped-context'))
+      throw Error('Opening the project replaced the draft')
+    report('project-picker')
     report('draft')
     if (mac) key('p', { metaKey: true })
     await until('palette', () => document.querySelector('[role="dialog"][aria-label="Commands"]'))

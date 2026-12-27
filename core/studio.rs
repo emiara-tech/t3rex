@@ -36,6 +36,7 @@ enum Incoming {
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Op {
     Sync,
+    Projects,
     Bounds {
         width: f64,
         height: f64,
@@ -229,6 +230,7 @@ struct Studio<'a> {
     terms: HashMap<Id, Terminal>,
     media: HashMap<Id, crate::media::Root>,
     bridge: Option<Bridge>,
+    projects: Option<(Id, Instant)>,
     retry: Instant,
     tx: Tx,
     retry_files: HashMap<PathBuf, Instant>,
@@ -259,7 +261,7 @@ impl Studio<'_> {
             .panes
             .values()
             .any(|p| p.kind == Kind::Agent && self.book.locate(p.id).is_some());
-        if !wanted {
+        if !wanted && self.projects.is_none() {
             self.bridge.take();
             return Ok(());
         }
@@ -278,6 +280,9 @@ impl Studio<'_> {
 
     fn offline(&mut self, why: &str) -> Result<()> {
         self.bridge.take();
+        if self.projects.take().is_some() {
+            emit(json!({"op":"projects","message":why}))?;
+        }
         self.media.clear();
         if !self.submissions.is_empty() {
             self.submissions.clear();
@@ -457,8 +462,36 @@ impl Studio<'_> {
         Ok(())
     }
 
+    fn list_projects(&mut self) -> Result<()> {
+        if self.projects.is_some() {
+            return Ok(());
+        }
+        let ticket = Id::new_v4();
+        self.projects = Some((ticket, Instant::now()));
+        self.retry = Instant::now();
+        self.connect_agents()?;
+        if let Some(bridge) = &mut self.bridge
+            && let Err(e) = bridge.send(json!({"kind":"projects","ticket":ticket}))
+        {
+            self.offline(&e.to_string())?;
+        }
+        Ok(())
+    }
+
     fn response(&mut self, gen_id: Id, mut data: Value) -> Result<()> {
         if !self.bridge.as_ref().is_some_and(|b| b.generation == gen_id) {
+            return Ok(());
+        }
+        if data["kind"] == "projects" {
+            if let Some((ticket, _)) = self.projects
+                && data["ticket"] == json!(ticket)
+            {
+                self.projects = None;
+                emit(
+                    json!({"op":"projects","locations":data["locations"],"message":data["message"]}),
+                )?;
+                self.connect_agents()?;
+            }
             return Ok(());
         }
         let id: Id = serde_json::from_value(data["id"].clone())?;
@@ -546,6 +579,7 @@ impl Studio<'_> {
 
     fn page(&mut self, op: Op) -> Result<()> {
         match op {
+            Op::Projects => self.list_projects(),
             Op::Sync => {
                 self.terms.clear();
                 if let Some(b) = &mut self.bridge {
@@ -849,6 +883,7 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
         terms: HashMap::new(),
         media: HashMap::new(),
         bridge: None,
+        projects: None,
         retry: Instant::now(),
         tx,
         retry_files: HashMap::new(),
@@ -865,6 +900,18 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
             tick = Instant::now();
             if let Err(e) = app.inbox() {
                 notify(e.to_string())?;
+            }
+            if app
+                .projects
+                .is_some_and(|(_, start)| start.elapsed() > Duration::from_secs(30))
+            {
+                app.projects = None;
+                emit(
+                    json!({"op":"projects","message":"T3 Code did not return a project list. Try again."}),
+                )?;
+                if let Err(e) = app.connect_agents() {
+                    app.offline(&e.to_string())?;
+                }
             }
             if app.bridge.is_none()
                 && app.retry <= tick

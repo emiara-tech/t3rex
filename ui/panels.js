@@ -249,6 +249,21 @@ export function panels(focus) {
       retry()
     })
   }
+  function loading(title, message) {
+    const { panel } = show(title, 'small')
+    const text = el('p', 'explanation', message)
+    text.setAttribute('role', 'status')
+    panel.append(text)
+    return (error) => {
+      if (!panel.isConnected) return false
+      if (error) {
+        text.textContent = error
+        return false
+      }
+      close(null, false)
+      return true
+    }
+  }
   return {
     key,
     choose,
@@ -258,6 +273,7 @@ export function panels(focus) {
     paste,
     close,
     busy,
+    loading,
     get active() {
       return !shade.hidden
     },

@@ -100,3 +100,7 @@ The v0.2 Mac prototype remains at [957d64c](https://github.com/emiara-tech/t3rex
 
 - Converted the verified Ubuntu-built x86-64 archive to a native Arch package twice. Both checksums matched. The builder rejected a damaged archive. An isolated Arch system installed, removed and reinstalled the package. Pacman verified all 30 entries, the desktop entry validated and the host's libraries resolved.
 - Ran the installed files in a private mount namespace on Omarchy with WebKitGTK 6 and Xvfb. The unmodified application opened a project, accepted piped context, preserved the edited draft without submitting it and opened another shell from the keyboard. No host packages or user configuration changed.
+
+## Sixteenth checkpoint · Shared project directory
+
+- The picker uses T3's registered projects and active worktrees. Both Linux desktop trials reopened the existing session with its draft intact. The service test checked that a shell-only request issued and revoked a read-only grant. A later lookup used the open connection and reported separate locations and counts for the root and a linked Git checkout. Omarchy passed 28 TypeScript and 16 staged provider and service checks.

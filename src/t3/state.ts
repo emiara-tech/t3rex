@@ -130,6 +130,38 @@ export class Directory {
   projectLabel(project: Project) {
     return this.isScratch(project) ? 'Scratch' : project.title
   }
+  // The workspace picker needs locations, never prompts or provider data.
+  locations() {
+    type Checkout = { path: string; branch?: string; count: number }
+    const projects = new Map<string, Map<string, Checkout>>()
+    for (const project of this.projects.values()) {
+      if (!isAbsolute(project.workspaceRoot)) continue
+      const path = project.workspaceRoot
+      projects.set(project.id, new Map([[path, { path, count: 0 }]]))
+    }
+    for (const thread of [...this.threads.values()].sort(byTime)) {
+      const folders = projects.get(thread.projectId)
+      const path = thread.worktreePath ?? this.projects.get(thread.projectId)?.workspaceRoot
+      if (!folders || !path || !isAbsolute(path)) continue
+      let location = folders.get(path)
+      if (!location) {
+        location = { path, count: 0 }
+        folders.set(path, location)
+      }
+      location.count++
+      if (!location.branch && thread.branch) location.branch = thread.branch
+    }
+    return [...this.projects.values()]
+      .filter((p) => projects.has(p.id))
+      .sort((a, b) => Number(!!b.pinnedAt) - Number(!!a.pinnedAt) || a.title.localeCompare(b.title))
+      .flatMap((p) =>
+        [...projects.get(p.id)!.values()].map((v) => ({
+          ...v,
+          title: this.projectLabel(p),
+          worktree: v.path !== p.workspaceRoot,
+        })),
+      )
+  }
   latest(project: Project) {
     return [...this.threads.values()]
       .filter((t) => t.projectId === project.id && t.lineage?.relationshipToParent !== 'subagent')

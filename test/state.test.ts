@@ -61,6 +61,32 @@ function directory() {
   return dir
 }
 
+test('the project picker groups worktrees without disclosing thread messages or model selections', () => {
+  const d = directory()
+  d.projects.set('empty', {
+    ...project,
+    id: 'empty',
+    title: 'Tools',
+    workspaceRoot: '/tools',
+    pinnedAt: updatedAt,
+  })
+  const work = {
+    ...thread,
+    worktreePath: '/worktree one',
+    branch: 'topic',
+    latestVisibleMessage: { role: 'user', text: 'private context' },
+  }
+  d.threads.set('b', { ...work, id: 'b' })
+  d.threads.set('c', { ...work, id: 'c' })
+  d.threads.set('stale', { ...work, id: 'stale', projectId: 'removed' })
+  d.threads.set('bad', { ...work, id: 'bad', worktreePath: 'relative' })
+  assert.deepEqual(d.locations(), [
+    { title: 'Tools', path: '/tools', count: 0, worktree: false },
+    { title: 'Demo', path: '/code', count: 1, worktree: false },
+    { title: 'Demo', path: '/worktree one', branch: 'topic', count: 2, worktree: true },
+  ])
+})
+
 test('history pages search all matching conversations and isolate projects and worktrees', () => {
   const d = directory()
   for (let i = 0; i < 148; i++) {

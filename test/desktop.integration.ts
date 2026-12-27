@@ -361,6 +361,7 @@ test(
       xdo('key', 'ctrl+b', 'a')
       await stageReached('context')
     }
+    await stageReached('project-picker')
     await stageReached('draft')
     assert.equal(t3.directory.threads.size, samples, 'Shell must leave the draft unsent')
     assert.ok([...t3.directory.threads.values()].every((t) => t.status === 'idle'))

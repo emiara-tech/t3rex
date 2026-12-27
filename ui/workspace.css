@@ -460,6 +460,7 @@ svg.icon.more {
 .welcome-actions,
 .panel-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: center;
   align-items: center;

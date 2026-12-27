@@ -16,6 +16,8 @@ const paths = {
   folder: 'M3 6h7l2 2h9v11H3zM3 11h18',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1',
   project: 'M4 4h16v16H4zM10 4v16',
+  branch:
+    'M6 8v8M8 16c1-4 10-1 10-8M6 3a2.5 2.5 0 1 0 .01 0M18 3a2.5 2.5 0 1 0 .01 0M6 16a2.5 2.5 0 1 0 .01 0',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
   move: 'M5 8h15l-4-4m3 12H4l4 4',
   copy: 'M8 8h12v12H8zM4 16V4h12',

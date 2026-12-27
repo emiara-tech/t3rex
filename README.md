@@ -21,6 +21,8 @@ In **History**, search by title or model, use the arrow keys to choose a row and
 
 Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry integration. T3Rex reads available models and options from that server. An agent pane can connect to a running local server or start one with your confirmation. A new project needs explicit registration. An ordinary shell works without T3.
 
+Choose **T3 projects** on the welcome screen or press **Ctrl+B**, then **D**, to search registered projects and their active worktrees by name or path. **Resume** returns to an existing session. **Open** starts a fresh agent draft in the selected folder. Browsing from a shell-only workspace requests temporary read access to the running server.
+
 Use **Options** to refresh the model list in the current checkout. The permission picker shows the modes supported by the selected provider. Review permission requests in the conversation. Project-wide approval rules and private requests require the original T3 Code client.
 
 During a turn, **Return** queues the next message. **Steer** sends the draft to the running turn. **Delegate** gives the draft to a child agent in the same checkout. Open the child's status button to follow its conversation. The parent stays open.
@@ -86,6 +88,7 @@ In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Li
 | Lift to a tab or join the previous tab | M or G |
 | Previous or next tab | B or N |
 | Next agent request | I |
+| T3 projects and worktrees | D |
 | Close or reopen pane | X or U |
 | Sessions, command palette or help | W, P or ? |
 | Repeat until Escape | R |

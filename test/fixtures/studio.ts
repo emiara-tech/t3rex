@@ -46,6 +46,7 @@ export type Event = {
   url?: string | null
   remote?: string
   platform?: string
+  locations?: { path: string; title: string; count: number; worktree: boolean }[]
   id: string
   message: string
   book: Book
