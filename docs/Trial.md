@@ -25,6 +25,10 @@ The server script downloads and checks a pinned upstream release in `.research`.
 
 A passing fixture does not establish account-specific provider behavior. See [recorded runs](Progress.md).
 
+## SSH
+
+On Linux in a disposable guest with OpenSSH client and server binaries, run `pnpm run test:remote` as a regular user after building with `T3REX_CLI` set as above. Test keys and config files live in a private temporary directory. An unprivileged `sshd -i` speaks over standard input and output with a forced command. It opens no port and changes no installed configuration. The test uses a folder containing spaces and shell metacharacters, sends an explicit fixture message, saves a second draft, kills the local client and verifies the same shell PID, variable, draft and thread after reconnecting.
+
 ## Packages
 
 `pnpm run package` rebuilds the product, verifies the pinned Node archive, collects licenses, extracts each package and checks the runtime, adapter, workspace script hash, and absence of build paths and test helpers. It also checks the Mac bundle signature after ZIP extraction. Linux builds on Ubuntu 24.04 produce a Debian package in addition to the portable archive.

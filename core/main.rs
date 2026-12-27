@@ -1,4 +1,5 @@
 mod media;
+mod remote;
 mod studio;
 use anyhow::{Context, Result, bail};
 use std::{env, path::Path};
@@ -16,13 +17,27 @@ fn run() -> Result<()> {
     match args.next().as_deref() {
         // Exact consumes its own host arguments before starting the application.
         // Both hosts support opening a project via the launch environment.
-        Some("studio") => {
-            let folder = args
-                .next()
-                .map(Into::into)
-                .or_else(|| env::var_os("T3REX_OPEN"));
-            studio::run(folder.as_deref().map(Path::new))
+        Some(mode @ ("studio" | "reattach")) => {
+            // T3REX_OPEN is a launch request. Reconnecting must restore the
+            // current session, even after the user switched projects.
+            let folder = if mode == "studio" {
+                args.next()
+                    .map(Into::into)
+                    .or_else(|| env::var_os("T3REX_OPEN"))
+            } else {
+                None
+            };
+            match env::var("T3REX_SSH") {
+                Ok(host) => {
+                    remote::connect(host, folder.map(Into::into)).inspect_err(studio::fatal)
+                }
+                Err(env::VarError::NotPresent) => {
+                    studio::run(folder.as_deref().map(Path::new), None)
+                }
+                Err(_) => bail!("Invalid SSH host."),
+            }
         }
+        Some("remote-v1") => remote::serve(),
         Some("agent") => store::agent(args),
         Some("broker") => {
             let id = args.next().context("Pane required.")?.parse()?;

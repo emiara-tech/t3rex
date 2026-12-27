@@ -217,7 +217,8 @@ impl Bridge {
     }
 }
 
-struct Studio {
+struct Studio<'a> {
+    peer: Option<&'a crate::remote::Peer>,
     store: Store,
     book: Book,
     bounds: Rect,
@@ -230,13 +231,14 @@ struct Studio {
     submissions: HashMap<Id, (String, String)>,
 }
 
-impl Studio {
+impl Studio<'_> {
     fn snapshot(&self, focus: bool) -> Result<()> {
         let map = self.book.tab().map(|t| t.geometry(self.bounds));
         emit(
             json!({"op":"book","book":self.book,"geometry":map,"focus":focus,
                     "sending":self.submissions.keys().collect::<Vec<_>>(),
-                    "platform":env::consts::OS,"home":env::var_os("HOME").map(PathBuf::from)}),
+                    "platform":self.peer.map_or(env::consts::OS, |p| p.platform.as_str()),
+                    "remote":self.peer.map(|p| &p.name),"home":env::var_os("HOME").map(PathBuf::from)}),
         )
     }
 
@@ -589,6 +591,9 @@ impl Studio {
                 let url = crate::media::data(&self.folder(id)?, &path).ok();
                 emit(json!({"op":"image","ticket":ticket,"url":url}))
             }
+            Op::Reveal { .. } | Op::Browse { .. } if self.peer.is_some() => {
+                bail!("Opening desktop applications is disabled on remote hosts.")
+            }
             Op::Reveal { id, path } => crate::media::reveal(&self.folder(id)?, &path),
             Op::Browse { url } => crate::media::browse(&url),
             other => {
@@ -755,15 +760,18 @@ fn terminal(id: Id, event: Event) -> Result<()> {
     emit(json!({"op":"terminal","id":id,"event":event}))
 }
 
-pub fn run(folder: Option<&Path>) -> Result<()> {
-    if let Err(error) = serve(folder) {
-        emit(json!({"op":"fatal","message":format!("{error:#}")}))?;
-        return Err(error);
-    }
-    Ok(())
+pub fn fatal(error: &anyhow::Error) {
+    let _ = emit(json!({"op":"fatal","message":format!("{error:#}")}));
 }
 
-fn serve(folder: Option<&Path>) -> Result<()> {
+pub fn run(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()> {
+    serve(folder, peer).inspect_err(fatal)
+}
+
+fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()> {
+    if peer.is_some() && folder.is_some_and(|dir| !dir.is_dir()) {
+        bail!("The requested folder is unavailable on the remote host.");
+    }
     let (store, mut book, recovered) = Store::open(store::home()?)?;
     pty::bin_dir(&store.dir)?;
     if let Some(dir) = folder.filter(|p| p.is_absolute() && p.is_dir()) {
@@ -780,6 +788,7 @@ fn serve(folder: Option<&Path>) -> Result<()> {
         let _ = reader.send(Incoming::End);
     });
     let mut app = Studio {
+        peer,
         store,
         book,
         bounds: Rect::window(1050., 660.),

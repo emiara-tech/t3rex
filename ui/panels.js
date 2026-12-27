@@ -61,7 +61,7 @@ export function panels(focus) {
     controls(panel, 'Cancel', affirm, () => close(true), /stop|delete|forget|terminate/i.test(affirm))
     return promise
   }
-  function edit(title, initial, multi = false) {
+  function edit(title, initial, multi = false, affirm = 'Save') {
     const { panel, promise } = show(title, 'small')
     const input = el(multi ? 'textarea' : 'input', 'form-input')
     input.value = initial
@@ -74,7 +74,7 @@ export function panels(focus) {
       }
     }
     panel.append(input)
-    controls(panel, 'Cancel', 'Save', () => close(input.value))
+    controls(panel, 'Cancel', affirm, () => close(input.value))
     input.focus()
     input.select()
     return promise

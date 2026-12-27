@@ -59,12 +59,8 @@ private final class StudioView: LocalStudio_StudioView {
   override func perform(_ command: Command) throws {
     switch command {
     case .invoke(let name):
-      if name == "open" {
-        chooseProject()
-      } else {
-        page.window?.makeFirstResponder(page)
-        deliver("command", name)
-      }
+      page.window?.makeFirstResponder(page)
+      deliver("command", name)
     }
   }
 
@@ -95,6 +91,7 @@ private final class StudioView: LocalStudio_StudioView {
       page.window?.makeFirstResponder(page)
       if process == nil { start() } else { receive("{\"op\":\"sync\"}", from: page) }
     case "retry": if process == nil { start() }
+    case "reattach": if process == nil { start(resume: true) }
     case "session": try? emitSession(String(value.prefix(32)))
     case "status": try? emitStatus(String(value.prefix(100)))
     case "mode": try? emitMode(String(value.prefix(55)))
@@ -108,12 +105,12 @@ private final class StudioView: LocalStudio_StudioView {
     }
   }
 
-  private func start() {
+  private func start(resume: Bool = false) {
     let job = Process()
     let fromCore = Pipe()
     let toCore = Pipe()
     job.executableURL = helper
-    job.arguments = ["studio"]
+    job.arguments = [resume ? "reattach" : "studio"]
     if let folder = ProcessInfo.processInfo.arguments.dropFirst().first, folder.hasPrefix("/") {
       job.arguments?.append(folder)
     }

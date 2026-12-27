@@ -16,6 +16,12 @@
 - [The composer](../src/draft.ts) keeps one write in flight per pane. A shell handoff that arrives during an edit is appended once. The composer retains later keystrokes and exposes the saved text if a write fails. Submission waits for a durable, matching draft. A delivery marker is saved before dispatch. An interrupted submission requires a History check and an explicit acknowledgement. Acknowledging the warning never sends a message.
 - [The adapter](../src/bridge.ts) starts on demand. One Node process uses a short-lived CLI-issued session with orchestration read and operate scopes. The WebSocket accepts only a validated local loopback runtime. Credentials stay in the adapter. After disconnects the adapter obtains fresh snapshots. It never resends pending commands. If a connection fails during submission, verify the thread before trying again.
 
+## SSH transport
+
+[The SSH client](../core/remote.rs) opens one channel using `/usr/bin/ssh` and the fixed command `exec t3rex-core remote-v1`. Only a launch-time host or `user@host` alias can select its destination. Configure ports, identity files or a jump host in trusted OpenSSH configuration. `T3REX_SSH_CONFIG` accepts an absolute alternate config file path. Host key checking is required. The client turns off terminal allocation, password prompts, agent, port and X11 forwarding, and connection sharing.
+
+The helper identifies its protocol and build version before the client sends any folder data. A JSON greeting carries the remote directory and the desktop platform used for keyboard shortcuts. The byte stream then carries the same commands and events as a local application. T3 authentication and the PTY sockets stay on the machine that owns the checkout. The view receives conversation content and terminal output, so only connect to a trusted host from a trusted desktop. Reattaching loads the saved active session without replaying the initial folder request.
+
 ## T3 boundary
 
 [Orchestration v2](https://github.com/pingdotgg/t3code/blob/f7fb7a026de6a653dddcfd2c60531bda51281420/packages/contracts/src/orchestrationV2.ts) defines the data that [the client](../src/t3/client.ts) uses. Provider configuration comes from the server's configuration stream. The shell subscription supplies projects, worktrees and thread status. A bounded timeline and history pages serve each open conversation. The server controls run state, queued messages, steering, delegated work, permission requests and checkpoints. Delegation uses the active checkout.

@@ -77,6 +77,23 @@ Drag a divider to resize. Double-click it to balance the split. Drag a pane's ti
 
 **Closing a pane keeps it recoverable.** Shells continue running after closing the window or a pane. Use **Closed panes** to reopen one or explicitly end a shell. A restart of the machine ends running processes. Drafts and workspace metadata are private local files, stored in plaintext. Use `T3REX_HOME` with an absolute, private directory to isolate experiments.
 
+## Work over SSH
+
+Install the same T3Rex build on the remote host. Its noninteractive SSH shell must find `t3rex-core` on PATH. The Debian package includes that command. For a portable build, keep the bundle together and put its `bin` directory on the remote PATH, or add a symlink to its `t3rex-core` executable. On macOS the helper is in `Contents/Helpers`. Set up T3 and the provider tools on that host.
+
+Use a trusted OpenSSH alias with a verified host key and noninteractive authentication. Launch the client with the remote folder's absolute path, or omit the folder to restore the last session.
+
+```sh
+# Linux
+t3rex-experimental --ssh devbox /work/project
+
+# macOS
+T3REX_SSH=devbox T3REX_OPEN=/work/project \
+  dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
+```
+
+The **SSH** badge identifies the host. The whole window belongs to it, including shells, agent conversations, files, drafts and workspace state. **Open** takes a remote path. Links can be copied to the local clipboard. If the connection drops, choose **Reconnect**. A single writer owns a profile, so close a connected window before opening that same profile elsewhere. Remote processes can survive a disconnect if the host keeps user processes running after logout.
+
 ## Verify and contribute
 
 Run the [test guide](docs/Trial.md) before relying on a checkout. See the [architecture and update procedure](docs/Architecture.md), [platform results and limitations](docs/Progress.md) and [upstream pins](upstream/versions.env).

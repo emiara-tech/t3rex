@@ -103,14 +103,15 @@ impl Channel {
         }
     }
 
-    fn start(self: &Rc<Self>) {
+    fn start(self: &Rc<Self>, resume: bool) {
         if self.service.borrow().is_some() {
             self.write("{\"op\":\"sync\"}");
             self.read();
             return;
         }
         let program = root().join("bin/t3rex-core");
-        let mut args = vec![program.as_os_str(), OsStr::new("studio")];
+        let mode = if resume { "reattach" } else { "studio" };
+        let mut args = vec![program.as_os_str(), OsStr::new(mode)];
         let initial = std::env::args_os()
             .nth(1)
             .filter(|a| std::path::Path::new(a).is_absolute());
@@ -230,9 +231,9 @@ impl Channel {
         }
         let (key, value) = text.split_once(':').unwrap_or((text, ""));
         match key {
-            "ready" | "retry" => {
+            "ready" | "retry" | "reattach" => {
                 self.page.grab_focus();
-                self.start();
+                self.start(key == "reattach");
             }
             "consumed" => self.read(),
             "session" => self.events.emit_session(value.chars().take(32).collect()),
@@ -347,11 +348,7 @@ impl Implementation for StudioView {
     }
     fn update(&mut self, _: Props) {}
     fn command(&mut self, Command::Invoke { name }: Command) {
-        if name == "open" {
-            self.0.folder();
-        } else {
-            self.0.page.grab_focus();
-            self.0.deliver("command", name.as_bytes());
-        }
+        self.0.page.grab_focus();
+        self.0.deliver("command", name.as_bytes());
     }
 }

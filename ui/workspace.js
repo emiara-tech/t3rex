@@ -12,6 +12,7 @@ let book,
   geometry,
   mac,
   home,
+  remote,
   currentTab,
   session,
   prefix = false,
@@ -28,9 +29,10 @@ let toastTimer,
   lastStatus = '',
   lastName = ''
 const native = (raw) => window.webkit.messageHandlers.studio.postMessage(raw)
+const reconnect = () => native(book ? 'reattach' : 'retry')
 const send = (message) => {
   if (waiting) {
-    dialogs.busy(fatalMessage || 'Workspace disconnected.', () => native('retry'))
+    dialogs.busy(fatalMessage || 'Workspace disconnected.', reconnect)
     return false
   }
   const line = JSON.stringify(message)
@@ -74,11 +76,7 @@ function label(path) {
   return path === home ? '~' : path?.startsWith(home + '/') ? '~' + path.slice(home.length) : path || ''
 }
 function add(kind, place = 'tab', source = currentTab?.focus, text = '') {
-  if (!source) {
-    openingKind = kind
-    native('open')
-    return
-  }
+  if (!source) return chooseFolder(kind)
   send({ op: 'add', source, kind, place, text })
 }
 function opposite(id = currentTab?.focus) {
@@ -90,8 +88,19 @@ function opposite(id = currentTab?.focus) {
   } else add('shell', 'split', id)
 }
 function openFolder() {
-  openingKind = 'shell'
-  native('open')
+  return chooseFolder('shell')
+}
+async function chooseFolder(kind) {
+  if (!book || waiting) return
+  if (!remote) {
+    openingKind = kind
+    return native('open')
+  }
+  const path = await dialogs.edit('Open folder on ' + remote, session?.root || home, false, 'Open')
+  if (!path) return
+  const folder = path === '~' ? home : path.startsWith('~/') ? home + path.slice(1) : path
+  if (!folder.startsWith('/')) return toast('Enter an absolute path on the remote host.')
+  send({ op: 'open', folder, kind })
 }
 function openHome() {
   send({ op: 'open', folder: home })
@@ -107,7 +116,11 @@ function setFocus(id) {
   if (id && currentTab?.focus !== id) action('focus', { id })
 }
 async function browse(url) {
+  if (remote) return copyRemote('Copy this link?', url)
   if (await dialogs.confirm('Open in your browser?', url, 'Open link')) send({ op: 'browse', url })
+}
+async function copyRemote(title, text) {
+  if (await dialogs.confirm(title, text, 'Copy')) native('copy:' + text)
 }
 
 function agentMessage(tile, m) {
@@ -127,6 +140,7 @@ function agentMessage(tile, m) {
       break
     }
     case 'reveal':
+      if (remote) return copyRemote('Copy the path on ' + remote + '?', filePath(m.path))
       send({ op: 'reveal', id, path: filePath(m.path) })
       break
     case 'openThread':
@@ -142,7 +156,7 @@ function agentMessage(tile, m) {
     case 'reviewed':
       return send({ op: 'reviewed', id })
     case 'retry':
-      if (waiting) return native('retry')
+      if (waiting) return reconnect()
       return send({ op: 'action', id, data: m })
     case 'preferences':
       send({ op: 'preferences', id, value: m.value })
@@ -166,7 +180,7 @@ function styleRect(node, r) {
 }
 function refreshStatus() {
   const tile = active()
-  const name = session?.name || 'Workspace'
+  const name = session?.name || (remote ? 'SSH · ' + remote : 'Workspace')
   if (name !== lastName) {
     native('session:' + name)
     lastName = name
@@ -188,6 +202,7 @@ function refreshStatus() {
         .filter(Boolean)
         .join('   ·   ')
     : 'Choose a folder or reopen a pane'
+  if (remote) status = 'SSH ' + remote + '   ·   ' + status
   status = status.replace(/[\n\r\t]/g, ' ')
   if (status !== lastStatus) {
     native('status:' + status)
@@ -311,7 +326,7 @@ function createTile(pane) {
       paneMenu(t, e)
     }
   } else {
-    t.view = createAgent(surface, pane, (m) => agentMessage(t, m), dialogs)
+    t.view = createAgent(surface, pane, (m) => agentMessage(t, m), dialogs, remote)
   }
   return t
 }
@@ -323,6 +338,11 @@ function renderBook(message) {
   book = message.book
   mac = message.platform === 'macos'
   home = message.home
+  remote = message.remote
+  $('remote').hidden = !remote
+  $('remote').textContent = remote ? 'SSH ' + remote : ''
+  $('remote').title = remote ? 'Shells, T3 and saved drafts live on ' + remote : ''
+  $('choose-project').textContent = remote ? 'Open remote folder…' : 'Open folder…'
   session = book.sessions.find((s) => s.id === book.active)
   currentTab = session?.tabs.find((t) => t.id === session.active)
   const mounted = new Set()
@@ -1053,7 +1073,10 @@ window.__native = (channel, value) => {
       if (t.kind === 'agent') t.view.detach()
       else t.view.receive({ type: 'exit', status: 'Connection lost. Reconnect the workspace.' })
     }
-    dialogs.busy(fatalMessage || value, () => native('retry'))
+    const reason = remote
+      ? 'Connection to ' + remote + ' lost. Reconnect to restore the workspace.'
+      : value
+    dialogs.busy(fatalMessage || reason, reconnect)
   }
 }
 window.__packet = (channel, value) => {

@@ -22,7 +22,7 @@ function button(label, action) {
   b.onclick = action
   return b
 }
-export function createAgent(host, initial, post, dialogs) {
+export function createAgent(host, initial, post, dialogs, remote) {
   const root = host.attachShadow({ mode: 'open' })
   const sheet = node('style', highlight + '\n' + style)
   const body = node('div', '', 'conversation')
@@ -43,6 +43,8 @@ export function createAgent(host, initial, post, dialogs) {
     loadingOlder = false
   let prefs = initial.preferences
   edit.value = initial.draft
+  $('location').textContent = initial.folder.split('/').filter(Boolean).slice(-2).join(' / ')
+  $('location').title = initial.folder
   const draft = new DraftBuffer(initial.draft)
   let afterSave,
     sending = false,
@@ -67,7 +69,12 @@ export function createAgent(host, initial, post, dialogs) {
         if (retry) post({ kind: 'retry' })
       }),
     )
-    if (canStart) el.append(button('Start local server', () => post({ kind: 'startServer' })))
+    if (canStart)
+      el.append(
+        button(remote ? 'Start T3 on ' + remote : 'Start local server', () =>
+          post({ kind: 'startServer' }),
+        ),
+      )
     el.hidden = false
   }
   function update() {
@@ -100,6 +107,10 @@ export function createAgent(host, initial, post, dialogs) {
       $(id).disabled = id === 'stop' ? !ready : !canSend
     }
     $('keys').hidden = !!state?.working
+    $('recent').disabled = !state
+    if (!state) {
+      for (const id of ['model', 'mode', 'runtime']) $(id).hidden = true
+    }
     for (const id of ['model', 'mode', 'effort', 'runtime', 'fork', 'options'])
       $(id).disabled = !ready || !!state?.working
     $('diff').disabled = !ready
@@ -193,6 +204,8 @@ export function createAgent(host, initial, post, dialogs) {
     if (key === modelKey) return
     modelKey = key
     const picker = $('model')
+    picker.hidden = false
+    $('runtime').hidden = false
     picker.replaceChildren()
     for (const p of state.providers) {
       const group = node('optgroup')
@@ -805,6 +818,12 @@ export function createAgent(host, initial, post, dialogs) {
       online = false
       pending = afterSave = null
       loadingOlder = false
+      if (!state || !state.thread) {
+        $('heading').textContent = 'T3 Code is offline'
+        $('hint').textContent = remote
+          ? 'Drafts are saved on ' + remote + '. Reconnect to T3 there to send.'
+          : 'You can keep writing. Your draft is saved in this workspace until you reconnect.'
+      }
       notice(m.message, true, m.canStart)
       update()
       return

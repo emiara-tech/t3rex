@@ -39,6 +39,8 @@ type AgentEvent = {
 
 export type Event = {
   op: string
+  remote?: string
+  platform?: string
   id: string
   message: string
   book: Book

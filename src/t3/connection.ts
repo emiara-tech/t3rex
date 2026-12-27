@@ -39,7 +39,7 @@ export function cliEnvironment(home: string) {
 
 export class ServerMissing extends Error {
   constructor() {
-    super('No local T3 Code server is running.')
+    super('No T3 Code server is running.')
   }
 }
 

@@ -35,7 +35,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config rsync \
             libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 xvfb xdotool xauth xclip fonts-dejavu-core \
-            desktop-file-utils shellcheck
+            desktop-file-utils openssh-server shellcheck
           shellcheck --severity=warning -x scripts/*.sh packaging/linux/{postinst,prerm,t3rex-experimental}
           if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
             # Let only the fixture app start WebKit's own sandbox on this runner.
@@ -60,6 +60,9 @@ jobs:
           pnpm build
       - name: Verify the staged service under process and storage failures
         run: pnpm run test:service
+      - name: Drop and reconnect an isolated SSH channel
+        if: runner.os == 'Linux'
+        run: pnpm run test:remote
       - name: Exercise the native host and real workspace
         run: pnpm run test:desktop
       - name: Assemble and verify the release archives
