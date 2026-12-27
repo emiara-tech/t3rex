@@ -25,13 +25,17 @@ if [[ "${PROFILE:-}" == release ]]; then
 fi
 mkdir -p dist
 report="$PWD/dist/exact-$platform.json"
+build=("$compiler")
+if [[ "$platform" == macos && "${PROFILE:-}" != release && "$compiler" == "$PWD/.research/bin/exact" ]]; then
+  build=("$PWD/upstream/with-macos-trace.sh" "$compiler")
+fi
 echo "Building the $platform host with Exact…"
 (
   if [[ "$host" == dist/linux-host ]]; then
     T3REX_RUSTC=$(rustup which rustc)
     export T3REX_RUSTC T3REX_ROOT="$PWD" RUSTC="$PWD/scripts/linux-rustc.sh"
   fi
-  cd "$host" && "$compiler" check "$platform" && "$compiler" "${args[@]}" >"$report"
+  cd "$host" && "$compiler" check "$platform" && "${build[@]}" "${args[@]}" >"$report"
 ) || {
   test ! -s "$report" || cat "$report" >&2
   exit 1

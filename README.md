@@ -33,7 +33,7 @@ Use the artifacts from a successful [Desktop branch run](https://github.com/emia
 
 Use Git, Rust via rustup (the checkout pins the toolchain), Node 24 LTS or 26, pnpm, and rsync. Keep the project-local `.research` directory while building. Exact's native builds use its source tree. The first build compiles several hundred crates.
 
-- **macOS 14+ on Apple silicon** needs Xcode with its macOS SDK selected. The development app is ad hoc signed.
+- **macOS 14+ on Apple silicon** needs Xcode with its macOS SDK selected. The development build uses a [temporary Swift compatibility fix](upstream/README.md#swift-development-host). The app is ad hoc signed.
 - **Linux x86-64** needs GTK 4.14 or newer, WebKitGTK 6.0 and a C toolchain. On Ubuntu 24.04 use `build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev rsync`. Use `xdg-utils` to open links and folders.
 - **Agent panes** need a compatible T3 CLI. Set `T3REX_CLI` to its absolute path when needed. Development builds also need Node on PATH. The reference integration uses T3 0.1.18 and orchestration protocol 2.
 
