@@ -23,7 +23,13 @@ for await (const part of createReadStream(process.argv[2])) hash.update(part)
 if(hash.digest('hex')!==process.argv[3]) throw Error('Unexpected T3 release digest')
 JS
   tar -xzf "$temp/release.tar.gz" -C "$temp"
-  test -x "$temp/t3-$os/t3"
-  mv "$temp/t3-$os" "$dir"
+  # The Darwin release includes the version in its top-level directory.
+  root="$temp/t3-$os"
+  [[ "$os" != darwin-* ]] || root="$temp/t3-$T3_TEST_VERSION-$os"
+  if [[ ! -x "$root/t3" ]]; then
+    echo "Missing executable in the verified $os T3 archive." >&2
+    exit 1
+  fi
+  mv "$root" "$dir"
 fi
 echo "$dir/t3"
