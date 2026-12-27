@@ -37,13 +37,7 @@ jobs:
             libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 xvfb xdotool xauth xclip fonts-dejavu-core
           if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
             # Let only the fixture app start WebKit's own sandbox on this runner.
-            sudo apparmor_parser -r - <<'PROFILE'
-          abi <abi/4.0>,
-          include <tunables/global>
-          profile t3rex-test /tmp/t3rex-test-*/T3RexExperimental/app flags=(unconfined) {
-            userns,
-          }
-          PROFILE
+            sudo apparmor_parser -r test/host/fixture.apparmor
           fi
       - name: Check dependencies and shared behavior
         run: |
