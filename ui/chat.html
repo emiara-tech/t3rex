@@ -38,10 +38,16 @@
   <input
     type="search"
     id="find"
+    maxlength="256"
     placeholder="Find a thread in this checkout"
     aria-label="Find a thread"
   />
-  <div id="matches"></div>
+  <div id="matches" aria-label="Conversations"></div>
+  <nav id="history-nav" hidden aria-label="History pages">
+    <button id="previous-page">Previous</button>
+    <small id="history-count" aria-live="polite"></small>
+    <button id="next-page">Next</button>
+  </nav>
 </aside>
 <footer>
   <div id="notice" hidden></div>

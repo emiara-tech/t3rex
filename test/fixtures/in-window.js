@@ -550,6 +550,21 @@
     )
     if (find('#prompt').value) throw Error('Fork inherited an unsent draft')
     find('#recent').click()
+    await until('first history page', () => find('#history-count').textContent.startsWith('1–40'))
+    find('#next-page').click()
+    await until('second history page', () => find('#history-count').textContent.startsWith('41–80'))
+    find('#next-page').click()
+    await until('oldest conversation', () => find('#matches').textContent.includes('History sample 000'))
+    if (!find('#next-page').disabled) throw Error('No end to conversation history')
+    find('#previous-page').click()
+    await until('previous history page', () => find('#history-count').textContent.startsWith('41–80'))
+    find('#find').value = 'SAMPLE 000'
+    find('#find').dispatchEvent(new Event('input'))
+    await until(
+      'search beyond 100',
+      () => find('#matches button span')?.textContent === 'History sample 000',
+    )
+    report('history-pages')
     find('#find').value = 'Queue review fixture'
     find('#find').dispatchEvent(new Event('input'))
     await until(

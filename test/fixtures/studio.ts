@@ -26,6 +26,7 @@ type AgentEvent = Partial<Omit<Frame, 'rows' | 'providers'>> & {
   lastError?: string
   ready?: boolean
   working?: boolean
+  changes?: number
   project?: string
   path: string
   thread: string | null

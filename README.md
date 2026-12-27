@@ -17,6 +17,8 @@ A draft opens beside your shell. The second command appends to the only agent in
 
 Select terminal text and press **Ctrl+B**, then **A**, to add the selection to a draft. In a conversation, **Shell** opens a terminal in the thread's checkout. **History** resumes another conversation without replacing the current draft.
 
+In **History**, search by title or model, use the arrow keys to choose a row and press Return. Pinned conversations come first. Results include active and completed conversations in the same checkout. Use **Previous** and **Next** to page through them. Archived conversations stay in T3 Code.
+
 Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry integration. T3Rex reads available models and options from that server. An agent pane can connect to a running local server or start one with your confirmation. A new project needs explicit registration. An ordinary shell works without T3.
 
 Use **Options** to refresh the model list in the current checkout. The permission picker shows the modes supported by the selected provider. Review permission requests in the conversation. Project-wide approval rules and private requests require the original T3 Code client.

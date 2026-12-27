@@ -90,3 +90,8 @@ The v0.2 Mac prototype remains at [957d64c](https://github.com/emiara-tech/t3rex
 
 - Installed the release in an Ubuntu 24.04 guest and verified upgrade, purge, profile removal and reinstallation. Both Xvfb and a headless Sway session passed three consecutive runs against the unmodified installed application. The Wayland trial disabled XWayland, edited a draft, pasted into both panes and verified the shell's output. It did not exercise compositor-specific bindings or hardware input devices on a physical desktop.
 - Concurrent trials initially competed for T3's default port. Each fixture now selects a loopback port and checks the runtime's port and process group. Separate adapter runs with the pinned server and the system CLI each passed all 14 checks concurrently.
+
+## Fourteenth checkpoint · Checkout history
+
+- The History panel searches the full active T3 directory for a checkout in pages of 40. The two Linux desktop trials searched beyond 100 conversations, resumed the original pane and checked its draft. Directory tests cover pinned conversations, worktree boundaries and separate projects.
+- The long reply trial now waits for the corresponding Git checkpoint. T3 can publish it after the provider stops. The final incremental transcript matched a fresh snapshot with both CLI versions. Ubuntu passed the 15 service and provider checks. Omarchy passed all 27 TypeScript tests.

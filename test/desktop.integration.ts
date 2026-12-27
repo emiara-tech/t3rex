@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { copyFile, cp, chmod, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { stopShell } from './fixtures/shell.ts'
 import { crashFixtureRenderer } from './fixtures/web-process.ts'
 import { once } from 'node:events'
@@ -31,7 +31,7 @@ test(
         '1',
         'Run on a private Xvfb display via scripts/test-desktop.sh',
       )
-    const { t3, cwd, options, close, witness, instanceId } = await isolated(true)
+    const { t3, cwd, options, close, witness, instanceId, draft } = await isolated(true)
     let cleanup: () => Promise<void> = async () => {}
     t.after(async () => {
       try {
@@ -53,6 +53,21 @@ test(
       },
       30000,
     )
+    // Empty threads exercise the real directory beyond its original 100-item
+    // window. Omit initialMessage so no provider turns run during setup.
+    const samples = 105
+    for (let i = 0; i < samples; i++) {
+      await t3.rpc.call('orchestration.launchThread', {
+        ...draft,
+        commandId: randomUUID(),
+        threadId: randomUUID(),
+        creationSource: 'web',
+        workspaceStrategy: { type: 'root' },
+        title: 'History sample ' + String(i).padStart(3, '0'),
+        generateTitle: false,
+      })
+    }
+    await until('empty history samples', () => t3.directory.threads.size === samples)
     const name = mac ? 'T3RexExperimental.app' : 'T3RexExperimental'
     const stage = join(root, name)
     const binary = join(stage, mac ? 'Contents/MacOS/T3RexExperimental' : 'app')
@@ -347,7 +362,8 @@ test(
       await stageReached('context')
     }
     await stageReached('draft')
-    assert.equal(t3.directory.threads.size, 0, 'Shell must leave the draft unsent')
+    assert.equal(t3.directory.threads.size, samples, 'Shell must leave the draft unsent')
+    assert.ok([...t3.directory.threads.values()].every((t) => t.status === 'idle'))
     if (!mac) {
       await delay(350)
       await snap('draft')
@@ -435,6 +451,7 @@ test(
     await t3.send(background, 'hidden turn')
     await stageReached('background')
     await stageReached('claude')
+    await stageReached('history-pages')
     await stageReached('history')
     await stageReached('done')
     if (!mac) {
@@ -461,7 +478,7 @@ test(
     const selected = t3.directory.threads.get(agent.thread)?.modelSelection.options
     assert.ok(selected?.some((o) => o.id === 'effort' && o.value === 'high'))
     assert.ok(selected?.some((o) => o.id === 'compact' && o.value === true))
-    assert.equal(t3.directory.threads.size, 5)
+    assert.equal(t3.directory.threads.size, samples + 5)
     assert.deepEqual(
       [...t3.directory.threads.values()]
         .filter((t) => t.lineage?.parentThreadId === agent.thread)

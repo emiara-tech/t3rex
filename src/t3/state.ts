@@ -152,7 +152,7 @@ export class Directory {
     return best
   }
   worktreeThread(cwd: string) {
-    return this.recent()
+    return [...this.threads.values()]
       .filter((t) => t.worktreePath && containsPath(t.worktreePath, cwd))
       .sort(
         (a, b) =>
@@ -166,6 +166,35 @@ export class Directory {
     return [...this.threads.values()]
       .filter((t) => !projectId || t.projectId === projectId)
       .sort(byRecent)
+  }
+  historyPage(project: Project | undefined, path: string, current?: string, query = '', page = 0) {
+    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+    const matches = project
+      ? [...this.threads.values()]
+          .filter((t) => {
+            if (
+              t.id === current ||
+              t.projectId !== project.id ||
+              (t.worktreePath ?? project.workspaceRoot) !== path
+            )
+              return false
+            if (!terms.length) return true
+            const text = (t.title + ' ' + t.modelSelection.model).toLowerCase()
+            return terms.every((term) => text.includes(term))
+          })
+          .sort(byRecent)
+      : []
+    const size = 40
+    const index = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1))
+    const history = matches.slice(index * size, (index + 1) * size).map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: status(t),
+      model: t.modelSelection.model,
+      updated: t.updatedAt,
+      pinned: !!t.pinnedAt,
+    }))
+    return { history, page: index, size, total: matches.length }
   }
   provider(selection: Selection) {
     return this.config.providers.find((p) => p.instanceId === selection.instanceId)

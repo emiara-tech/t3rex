@@ -204,14 +204,26 @@ h4 {
   font-size: 13px;
 }
 .thread span {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .thread small {
   font-size: 11px;
   color: var(--muted);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thread small.active {
+  color: var(--mint);
+}
+.thread small.pinned {
+  color: var(--gold);
 }
 #history {
+  display: flex;
+  flex-flow: column;
   position: absolute;
   inset: 42px 10px auto;
   max-height: 65cqh;
@@ -227,6 +239,19 @@ h4 {
   display: block;
   width: 100%;
   padding: 9px 0 14px;
+}
+#matches {
+  overflow: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+#history-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  color: var(--muted);
 }
 #older {
   margin-bottom: 16px;

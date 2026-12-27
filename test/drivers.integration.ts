@@ -205,7 +205,10 @@ test(
       assert.ok(first.frame)
       let current: Decoded | undefined = decodeFrame(undefined, { ...first, frame: first.frame })
       assert.ok(current)
-      let index = service.events.length
+      // Other directory events may arrive between the base and the test
+      // observer waking up. Decode every frame that follows this exact base.
+      let index = service.events.findIndex((event) => event.data === first) + 1
+      assert.ok(index > 0)
       await t3.send(thread, 'fixture-stream')
       let bytes = 0,
         expanded = 0,
@@ -223,7 +226,14 @@ test(
           expanded += Buffer.byteLength(
             JSON.stringify({ ...e, data: { ...data, base: undefined, change: undefined, ...current } }),
           )
-          if (!data.working && current.rows.some((r) => r.text?.endsWith('end-of-stream'))) return true
+          // A completed response can precede T3's checkpoint for the same
+          // turn. Compare the transcript after both updates reach the pane.
+          if (
+            !data.working &&
+            (data.changes ?? 0) >= 2 &&
+            current.rows.some((r) => r.text?.endsWith('end-of-stream'))
+          )
+            return true
         }
         return false
       })

@@ -38,6 +38,7 @@ type Action = {
   runtime: Runtime
   nonce: string
   item: string
+  page?: number
   target?: string
   revision?: string
 }
@@ -80,19 +81,7 @@ function snapshot(p: Pane) {
     p.displayPath = path
     p.target = p.source?.path === path ? p.source : bindFolder(path)
   }
-  const history = project
-    ? d
-        .recent(project.id)
-        .filter((x) => (x.worktreePath ?? project.workspaceRoot) === path)
-        .slice(0, 100)
-        .map((x) => ({
-          id: x.id,
-          title: x.title,
-          status: status(x),
-          model: x.modelSelection.model,
-          updated: x.updatedAt,
-        }))
-    : []
+  const { history, total } = d.historyPage(project, path, p.thread)
   const providers = d.providers(draft.projectId, path).map((x) => ({
     id: x.instanceId,
     name: x.displayName || x.instanceId,
@@ -203,6 +192,7 @@ function snapshot(p: Pane) {
     active: active && active.id === t?.activeRunId ? active.id : undefined,
     canStartQueued: !!t && !active && !t.activeRunId && !!v?.loaded,
     background: !!(t?.runningSubagentCount || t?.pendingBackgroundTasks?.length),
+    historyTotal: total,
     ready: !p.thread || !!(t && v?.loaded),
     ...(p.frames ? p.frames.encode(randomUUID(), content) : { ...content, framesAvailable: 1 }),
     selection: t?.modelSelection ?? draft.modelSelection,
@@ -504,6 +494,31 @@ async function route(m: Action) {
   if (m.kind === 'stream') {
     last.frames = new FrameEncoder()
     snapshot(last)
+    return
+  }
+  if (m.kind === 'historyPage') {
+    // This reads our current directory snapshot. A lookup can run while a
+    // submission is in flight and must never complete that submission.
+    const directory = last.client?.directory
+    const destination = directory && context(directory, last)
+    if (
+      !live ||
+      !directory ||
+      !destination ||
+      destination.path !== m.checkout ||
+      (m.thread ?? undefined) !== last.thread ||
+      typeof m.text !== 'string' ||
+      m.text.length > 256 ||
+      !Number.isSafeInteger(m.page)
+    ) {
+      emit(last, { kind: 'historyResult', nonce: m.nonce, stale: true })
+    } else {
+      emit(last, {
+        kind: 'historyResult',
+        nonce: m.nonce,
+        ...directory.historyPage(destination.project, destination.path, last.thread, m.text, m.page),
+      })
+    }
     return
   }
   if (m.kind === 'startServer' && !live) {

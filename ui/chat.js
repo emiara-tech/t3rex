@@ -1,5 +1,6 @@
 import { markdown } from './markdown.js'
-import { composing, onReturn } from './keyboard.js'
+import { onReturn } from './keyboard.js'
+import { threadHistory } from './history.js'
 import { DraftBuffer } from '../src/draft.ts'
 import { decodeFrame } from '../src/t3/frames.ts'
 import { runtimeNames as modes, initialMode, supportedMode, validOptions } from '../src/t3/policy.ts'
@@ -42,7 +43,6 @@ export function createAgent(host, initial, post, dialogs, remote) {
     online = false,
     modelKey = '',
     optionsKey = '',
-    listKey = '',
     loadingOlder = false
   let prefs = initial.preferences
   edit.value = initial.draft
@@ -415,50 +415,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     changed('runtime')
   }
 
-  function renderHistory() {
-    const query = $('find').value.trim().toLowerCase()
-    const list = state.history.filter((x) => x.id !== state.thread)
-    function row(x) {
-      const b = button('', () => openThread(x.id))
-      b.className = 'thread'
-      b.title = x.title + ' · ' + x.model
-      b.append(
-        node('span', x.title),
-        node('small', ['Working', 'Review', 'Question'].includes(x.status) ? x.status : x.model),
-      )
-      return b
-    }
-    $('suggestions').replaceChildren(
-      ...(list.length ? [node('div', 'Resume in a tab', 'label'), ...list.slice(0, 4).map(row)] : []),
-    )
-    const result = list.filter((x) => (x.title + ' ' + x.model).toLowerCase().includes(query))
-    $('matches').replaceChildren(
-      ...(result.length ? result.map(row) : [node('p', 'No matching threads in this checkout.')]),
-    )
-  }
-  $('recent').onclick = () => {
-    if (!state) return
-    $('history').hidden = !$('history').hidden
-    if (!$('history').hidden) {
-      $('find').value = ''
-      renderHistory()
-      $('find').focus()
-    }
-  }
-  $('find').oninput = renderHistory
-  onReturn($('find'), (e) => {
-    e.preventDefault()
-    $('matches').querySelector('button')?.click()
-  })
-  root.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !composing(e)) {
-      $('history').hidden = true
-      edit.focus()
-    }
-  })
-  root.addEventListener('mousedown', (e) => {
-    if (!e.target.closest('#history,#recent')) $('history').hidden = true
-  })
+  const history = threadHistory(root, post, openThread)
 
   function renderRow(row, previous, selected) {
     switch (row.type) {
@@ -886,12 +843,14 @@ export function createAgent(host, initial, post, dialogs, remote) {
       edit.focus()
       return
     }
+    if (m.kind === 'historyResult') return history.receive(m)
     if (m.kind === 'history') {
       $('recent').click()
       return
     }
     if (m.kind === 'offline') {
       online = false
+      if (state) history.update(state, false)
       requestingFrames = false
       pending?.inspect?.()
       pending = afterSave = null
@@ -964,11 +923,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     $('fork').hidden = !m.thread
     $('transcript').hidden = !m.thread
     $('empty').hidden = !!m.thread
-    const list = JSON.stringify(m.history)
-    if (list !== listKey || fresh) {
-      renderHistory()
-      listKey = list
-    }
+    history.update(m, true)
     renderModels()
     renderOptions()
     review()
@@ -1014,6 +969,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
       syncDraft()
     },
     dispose() {
+      history.dispose()
       watch.disconnect()
       document.removeEventListener('selectionchange', onSelection)
     },

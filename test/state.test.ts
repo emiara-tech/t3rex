@@ -61,6 +61,37 @@ function directory() {
   return dir
 }
 
+test('history pages search all matching conversations and isolate projects and worktrees', () => {
+  const d = directory()
+  for (let i = 0; i < 148; i++) {
+    const id = 'sample-' + i
+    d.threads.set(id, {
+      ...thread,
+      id,
+      updatedAt: new Date(Date.UTC(2026, 2, i + 1)).toISOString(),
+      title: 'First demo ' + String(i).padStart(3, '0'),
+      pinnedAt: i === 1 ? updatedAt : undefined,
+    })
+  }
+  d.threads.set('branch', { ...thread, id: 'branch', worktreePath: '/branch' })
+  d.threads.set('other', { ...thread, id: 'other', projectId: 'unrelated' })
+  const first = d.historyPage(project, '/code', 'a')
+  assert.equal(first.total, 148)
+  assert.equal(first.history[0].id, 'sample-1')
+  const oldest = d.historyPage(project, '/code', 'a', '', 999)
+  assert.equal(oldest.page, 3)
+  assert.equal(oldest.history.at(-1)?.id, 'sample-0')
+  assert.deepEqual(
+    d.historyPage(project, '/code', 'a', 'MODEL-A 000 demo').history.map((t) => t.id),
+    ['sample-0'],
+  )
+  assert.deepEqual(
+    d.historyPage(project, '/branch').history.map((t) => t.id),
+    ['branch'],
+  )
+  assert.equal(d.historyPage(undefined, '/code').total, 0)
+})
+
 test('partial identity snapshots, patches and archive events preserve the correct threads', () => {
   const d = directory()
   d.apply({

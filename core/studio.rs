@@ -408,6 +408,7 @@ impl Studio<'_> {
                     | "removeQueued"
                     | "editQueued"
                     | "item"
+                    | "historyPage"
                     | "stream"
                     | "diff"
             ),
