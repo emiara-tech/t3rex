@@ -1,12 +1,20 @@
 // One process per app, one authenticated T3 connection, independent thread subscriptions.
 // Only the native host may open/close a pane or choose the folder.
 import { createInterface } from 'node:readline'
+import { isDeepStrictEqual } from 'node:util'
 import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
 import { available, status, isWorking } from './t3/state.ts'
 import type { Selection, Runtime, Interaction, Decision } from './t3/types.ts'
 
-import { checkout, conversationContext as context, type Checkout } from './t3/checkout.ts'
+import {
+  bindFolder,
+  checkFolder,
+  conversationContext as context,
+  type Checkout,
+  type Folder,
+} from './t3/checkout.ts'
+import { approvalChoices, canAnswer, verifySelection } from './t3/policy.ts'
 import {
   buildPendingUserInputAnswers,
   type PendingUserInputDraftAnswer,
@@ -33,6 +41,9 @@ type Pane = {
   folder: string
   thread?: string
   checkout?: Checkout
+  source?: Folder
+  target?: Folder
+  displayPath?: string
   client?: T3
   timer?: NodeJS.Timeout
   busy?: boolean
@@ -52,6 +63,10 @@ function snapshot(p: Pane) {
   const d = c.directory,
     v = c.timeline
   const { current: t, project, path, draft } = context(d, p)
+  if (p.displayPath !== path) {
+    p.displayPath = path
+    p.target = p.source?.path === path ? p.source : bindFolder(path)
+  }
   const history = project
     ? d
         .recent(project.id)
@@ -65,7 +80,7 @@ function snapshot(p: Pane) {
           updated: x.updatedAt,
         }))
     : []
-  const providers = d.providers(draft.projectId).map((x) => ({
+  const providers = d.providers(draft.projectId, path).map((x) => ({
     id: x.instanceId,
     name: x.displayName || x.instanceId,
     ready: available(x),
@@ -136,11 +151,7 @@ function snapshot(p: Pane) {
       }
     })
   const pending = v?.pending.map(({ request, row }) => {
-    if (
-      !row ||
-      t?.pendingRuntimeRequest?.userOnly ||
-      request.responseCapability.type === 'not_resumable'
-    )
+    if (!row || !canAnswer(t, request, row))
       return { type: 'private', reason: request.responseCapability.reason }
     if (row.type === 'user_input_request' && row.questions?.length)
       return {
@@ -158,12 +169,14 @@ function snapshot(p: Pane) {
       app: row.appName,
       requestKind: row.requestKind,
       hooks: row.pushHooks,
-      options: row.options?.filter((o) => o.scope !== 'project'),
+      options: approvalChoices(row),
+      settingsRequired: row.options?.some((o) => o.scope === 'project'),
     }
   })
   emit(p, {
     kind: 'state',
     path,
+    unavailable: !p.target || (!p.thread && !p.source),
     project: project?.title ?? null,
     title: t?.title ?? (p.thread ? 'Loading…' : 'New agent'),
     status: t ? status(t) : p.thread ? 'Loading' : 'Draft',
@@ -251,32 +264,56 @@ async function connect() {
 async function action(p: Pane, m: Action) {
   const c = p.client
   if (!c) throw Error('Waiting for T3 Code. Your draft has been kept.')
-  const { current: t, draft, project } = context(c.directory, p)
+  const { current: t, draft, project, path } = context(c.directory, p)
   if ((p.thread ?? null) !== (m.thread ?? null))
     throw Error('The active conversation changed. Try again.')
+  const accepting = m.kind === 'approve' && m.decision?.startsWith('accept')
+  const delivering = ['send', 'steer', 'delegate'].includes(m.kind)
+  const configuring = ['model', 'mode', 'runtime'].includes(m.kind)
+  if (
+    accepting ||
+    delivering ||
+    configuring ||
+    ['register', 'catalog', 'fork', 'editQueued', 'interruptQueue', 'answer'].includes(m.kind)
+  ) {
+    if (path !== m.checkout) throw Error('The checkout changed. Review the destination first.')
+    const target = checkFolder(p.target, path)
+    if (!p.thread) {
+      const source = path === p.folder ? target : checkFolder(p.source, p.folder)
+      const verified = context(c.directory, { ...p, checkout: source.git })
+      if (verified.path !== path || verified.project?.id !== project?.id)
+        throw Error('The checkout changed. Reconnect before submitting.')
+    }
+  }
   if (m.kind === 'register' && !p.thread && !project) {
     await c.addProject(p.folder)
     return
   }
-  if (m.kind === 'send' || m.kind === 'steer' || m.kind === 'delegate') {
+  if (m.kind === 'catalog' || configuring || delivering) {
+    if (!project) throw Error('Add this folder to T3 first.')
+    const provider = c.directory
+      .providers(project.id, path)
+      .find((x) => x.instanceId === m.selection.instanceId)
+    if (!provider) throw Error('Choose a provider enabled for this project.')
+    if (m.kind === 'catalog') return c.refreshCatalog(provider.instanceId, path)
+    if (!available(provider)) throw Error('Choose an available provider and model.')
+    if (
+      t &&
+      delivering &&
+      (t.runtimeMode !== m.runtime ||
+        t.interactionMode !== m.interaction ||
+        t.modelSelection.instanceId !== m.selection.instanceId ||
+        t.modelSelection.model !== m.selection.model ||
+        !isDeepStrictEqual(t.modelSelection.options ?? [], m.selection.options ?? []))
+    )
+      throw Error('The model or permissions changed. Review the new settings before sending.')
+    if (!t || configuring || m.kind === 'delegate')
+      verifySelection(provider, m.selection, m.runtime, m.interaction)
+  }
+  if (delivering) {
     if (!m.text.trim()) throw Error('Enter a message first.')
     if (!p.thread) {
       if (m.kind !== 'send') throw Error('Open a running conversation first.')
-      const verified = context(c.directory, { ...p, checkout: checkout(p.folder) })
-      if (verified.path !== m.checkout || verified.project?.id !== project?.id)
-        throw Error('The checkout changed. Reconnect before submitting.')
-      if (!project) throw Error('Add this folder to T3 first.')
-      if (
-        !c.directory
-          .providers(project.id)
-          .some(
-            (x) =>
-              x.instanceId === m.selection.instanceId &&
-              available(x) &&
-              x.models.some((o) => o.slug === m.selection.model),
-          )
-      )
-        throw Error('Choose an available provider and model.')
       p.thread = await c.launch(
         {
           ...draft,
@@ -342,8 +379,7 @@ async function action(p: Pane, m: Action) {
         !entry ||
         entry.row?.type !== 'user_input_request' ||
         !entry.row.questions?.length ||
-        t.pendingRuntimeRequest?.userOnly ||
-        entry.request.responseCapability.type === 'not_resumable'
+        !canAnswer(t, entry.request, entry.row)
       )
         throw Error('This request cannot be answered here.')
       const answers = buildPendingUserInputAnswers(entry.row.questions, m.answers)
@@ -357,12 +393,8 @@ async function action(p: Pane, m: Action) {
       if (
         !pending ||
         row?.type !== 'approval_request' ||
-        t.pendingRuntimeRequest?.userOnly ||
-        pending.request.responseCapability.type === 'not_resumable' ||
-        (m.decision.startsWith('accept') && !row.prompt?.trim()) ||
-        (row.options === undefined
-          ? !['accept', 'decline', 'acceptForSession', 'cancel'].includes(m.decision)
-          : !row.options.some((o) => o.decision === m.decision && o.scope !== 'project'))
+        !canAnswer(t, pending.request, row) ||
+        !approvalChoices(row).some((option) => option.decision === m.decision)
       )
         throw Error('Review this request in T3 Code.')
       await c.answer(t.id, m.request, { decision: m.decision })
@@ -384,10 +416,12 @@ async function route(m: Action) {
     clearTimeout(last?.timer)
     panes.delete(m.id)
     if (m.kind === 'open') {
+      const source = bindFolder(m.folder)
       const p = {
         id: m.id,
         folder: m.folder,
-        checkout: checkout(m.folder),
+        source,
+        checkout: source?.git,
         thread: m.thread || undefined,
       }
       panes.set(p.id, p)
@@ -407,7 +441,9 @@ async function route(m: Action) {
     return
   }
   if (m.kind === 'retry') {
-    last.checkout = checkout(last.folder)
+    last.source = bindFolder(last.folder)
+    last.checkout = last.source?.git
+    last.displayPath = undefined
     if (live) attach(last)
     else void connect()
     return

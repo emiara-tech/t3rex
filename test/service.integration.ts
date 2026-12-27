@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname, resolve } from 'node:path'
-import { copyFile, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { stopShell } from './fixtures/shell.ts'
 import { isolated, until } from './fixtures/connect.ts'
 import { studio } from './fixtures/studio.ts'
@@ -223,5 +224,92 @@ test(
       assert.equal(JSON.parse(await readFile(state, 'utf8')).panes[id].draft, 'newer')
       assert.equal(count(), 2)
     })
+    await t.test(
+      'a new linked worktree stays bound through discovery, delivery and opening a shell',
+      async () => {
+        const topic = join(root, 'topic checkout')
+        const subdir = join(topic, 'inside')
+        execFileSync('git', ['worktree', 'add', '-q', '-b', 'linked-fixture', topic, 'HEAD'], {
+          cwd,
+          env,
+        })
+        await mkdir(subdir)
+        input('cd "../topic checkout/inside" && agent --here short-reply')
+        const opened = await service.book((b) => Object.values(b.panes).some((p) => p.folder === subdir))
+        const next = Object.values(opened.panes).find((p) => p.folder === subdir)!
+        assert.equal(next.kind, 'agent')
+        assert.notEqual(next.id, id)
+        const view = await service.agent(next.id, (m) => m.kind === 'state' && !!m.ready)
+        assert.equal(view.selection.instanceId, instanceId)
+        assert.equal(view.path, topic)
+        const dispatch = (nonce: string, changes: object = {}) => {
+          const mark = service.send({
+            op: 'action',
+            id: next.id,
+            data: {
+              kind: 'send',
+              thread: null,
+              checkout: topic,
+              text: 'short-reply',
+              nonce,
+              selection: view.selection,
+              runtime: view.runtime,
+              interaction: view.interaction,
+              ...changes,
+            },
+          })
+          return service.agent(next.id, (m) => m.nonce === nonce, mark)
+        }
+        const catalog = await dispatch('catalog', { kind: 'catalog' })
+        assert.equal(catalog.kind, 'ok', catalog.message)
+        const outside = await dispatch('wrong-folder', { checkout: cwd })
+        assert.equal(outside.kind, 'error')
+        assert.match(outside.message, /checkout changed/)
+        const invalid = await dispatch('wrong-choice', {
+          selection: { ...view.selection, options: [{ id: 'unknown', value: true }] },
+        })
+        assert.equal(invalid.kind, 'error')
+        assert.match(invalid.message, /options changed/)
+        await rename(subdir, subdir + '.old')
+        await mkdir(subdir)
+        const stale = await dispatch('stale-directory')
+        assert.equal(stale.kind, 'error')
+        assert.match(stale.message, /checkout changed/)
+        assert.equal(t3.directory.threads.size, 1)
+        const from = service.send({ op: 'action', id: next.id, data: { kind: 'retry' } })
+        await service.agent(next.id, (m) => m.kind === 'state' && !!m.ready, from)
+        const accepted = await dispatch('worktree')
+        assert.equal(accepted.kind, 'ok', accepted.message)
+        const reply = await service.agent(
+          next.id,
+          (m) => !!m.thread && !m.working && !!m.rows?.some((r) => r.text === 'OK'),
+        )
+        assert.equal(reply.path, topic)
+        await until(
+          'T3 existing worktree',
+          () => t3.directory.threads.get(reply.thread!)?.worktreePath === topic,
+        )
+        const result = await service.book(
+          (b) => Object.keys(b.panes).length === 4,
+          service.send({
+            op: 'add',
+            kind: 'shell',
+            source: next.id,
+            place: 'split',
+          }),
+        )
+        const extra = Object.values(result.panes).find((p) => p.kind === 'shell' && p.id !== shell)!
+        assert.equal(extra.folder, topic)
+        const saved = service.send({ op: 'draft', id: next.id, base: '', text: 'short-reply' })
+        await service.wait('next prompt', (e) => e.op === 'saved' && e.id === next.id, saved)
+        const unsafe = await dispatch('obsolete-thread', {
+          thread: reply.thread,
+          runtime: 'full-access',
+        })
+        assert.equal(unsafe.kind, 'error')
+        assert.match(unsafe.message, /permissions changed/)
+        assert.equal(t3.directory.threads.size, 2)
+      },
+    )
   },
 )

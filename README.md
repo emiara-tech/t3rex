@@ -19,6 +19,8 @@ Select terminal text and press **Ctrl+B**, then **A**, to add the selection to a
 
 Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry integration. T3Rex reads available models and options from that server. An agent pane can connect to a running local server or start one with your confirmation. A new project needs explicit registration. An ordinary shell works without T3.
 
+Use **Options** to refresh the model list in the current checkout. The permission picker shows the modes supported by the selected provider. Review permission requests in the conversation. Project-wide approval rules and private requests require the original T3 Code client.
+
 ## Build from source
 
 Use Git, Rust via rustup (the checkout pins the toolchain), Node 24 LTS or 26, pnpm, and rsync. Keep the project-local `.research` directory while building. Exact's native builds use its source tree. The first build compiles several hundred crates.

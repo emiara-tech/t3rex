@@ -14,12 +14,13 @@ pnpm run test:service
 pnpm run test:desktop
 ```
 
-The server script downloads and checks a pinned upstream release in `.research`. It does not install a service. Each integration trial creates its own home, repository, server process group and deterministic ACP peer. The client checks the server PID and expected model before posting. No live account is needed.
+The server script downloads and checks a pinned upstream release in `.research`. It does not install a service. Each integration trial creates its own home, repository, server process group and deterministic local peers. The client checks the server process and expected models before posting. No live account is needed.
 
 - Rust tests run a real PTY, change its directory and window size, detach during a job, reconnect to the same shell PID, consume a Git diff and exercise long output. They also cover tree invariants and recovery.
-- The adapter suite exercises streaming, checkpoint diffs, approvals, fork and history, queued messages, steering, delegation, project worktrees and read-only access.
+- The adapter suite exercises streaming, checkpoint diffs, approvals, fork and history, queued messages, steering, delegation, project worktrees, folder-specific option discovery and read-only access.
+- The provider trials run T3's Codex app-server, Claude stream-json and Vibe ACP transports against local executables. The fixture records method names to verify the route. Tests check the selected instance, model, permission mode and completed conversation for each.
 - The service suite kills a temporary copy of the adapter after T3 accepts a turn. It verifies the delivery warning, rejects a duplicate, kills the workspace process and checks the restored shell PID, shell variable, thread, draft and message count. It also blocks an atomic rename to exercise write failure and retry.
-- The desktop suite copies the built application and injects an observer into that temporary copy only. It exercises a shell, an unsent handoff, shortcuts, a streamed answer, selection during a pane swap, rich Markdown, an approval, a new shell, reopen and a saved draft. Linux uses a private X server with real keyboard, mouse and clipboard events. macOS uses Exact's background development mode and WebKit events.
+- The desktop suite copies the built application and injects an observer into that temporary copy only. It exercises a shell, an unsent handoff, shortcuts, a streamed answer, selection during a pane swap, rich Markdown, an approval, a new shell, reopen and a saved draft. It kills the workspace service, reconnects through the dialog, checks the same shells and conversation, and switches between all three providers. Linux uses a private X server with real keyboard, mouse and clipboard events. macOS uses Exact's background development mode and WebKit events.
 - For an isolated Linux host check, run `xvfb-run -a dbus-run-session -- test/host/linux.sh dist/T3RexExperimental`. This replaces the page and helper only in a temporary directory to test the native toolbar, focus, input, resize and pipe independently.
 
 A passing fixture does not establish account-specific provider behavior. See [recorded runs](Progress.md).

@@ -1,5 +1,6 @@
 import { markdown } from './markdown.js'
 import { DraftBuffer } from '../src/draft.ts'
+import { runtimeNames as modes, initialMode, supportedMode, validOptions } from '../src/t3/policy.ts'
 import template from './chat.html'
 import style from './chat.css'
 import highlight from 'highlight.js/styles/github-dark.css'
@@ -30,12 +31,6 @@ export function createAgent(host, initial, post, dialogs) {
   const $ = (id) => root.getElementById(id)
   const edit = $('prompt'),
     scroll = $('scroll')
-  const modes = {
-    'approval-required': 'Ask first',
-    'auto-accept-edits': 'Accept edits',
-    auto: 'Auto',
-    'full-access': 'Full access',
-  }
   let state,
     selection,
     runtime,
@@ -43,6 +38,7 @@ export function createAgent(host, initial, post, dialogs) {
     pending,
     online = false,
     modelKey = '',
+    optionsKey = '',
     listKey = '',
     loadingOlder = false
   let prefs = initial.preferences
@@ -76,8 +72,22 @@ export function createAgent(host, initial, post, dialogs) {
   }
   function update() {
     const ready = !!(online && state?.ready && state?.project && !pending && !sending)
+    const issue = !state
+      ? ''
+      : state.unavailable
+        ? 'Checkout unavailable. Reconnect to check it again.'
+        : !currentProvider()?.ready
+          ? 'Choose an available provider'
+          : !state.thread && !currentModel()
+            ? 'Choose an available model'
+            : !supportedMode(runtime, currentProvider()?.modes)
+              ? 'Choose permissions for this provider'
+              : !state.thread && !validOptions(currentModel()?.options, selection)
+                ? 'Model options changed. Reset them in Options.'
+                : ''
     const canSend =
       ready &&
+      !issue &&
       !draft.failure &&
       $('delivery').hidden &&
       !!edit.value.trim() &&
@@ -93,15 +103,18 @@ export function createAgent(host, initial, post, dialogs) {
     for (const id of ['model', 'mode', 'effort', 'runtime', 'fork', 'options'])
       $(id).disabled = !ready || !!state?.working
     $('diff').disabled = !ready
-    for (const control of $('model-options').querySelectorAll('select,input'))
+    for (const control of $('model-options').querySelectorAll('select,input,button'))
       control.disabled = !ready || !!state?.working
     for (const control of $('review').querySelectorAll('button')) control.disabled = !ready
-    $('register').disabled = !online || !!pending
+    $('register').disabled = !online || !!pending || !!state?.unavailable
     $('status').textContent = !online
       ? 'Disconnected'
       : pending || sending
-        ? 'Sending…'
-        : (state?.status || '') + (state?.working ? '  ·  Return queues a message' : '')
+        ? pending?.kind === 'catalog'
+          ? 'Refreshing models…'
+          : 'Sending…'
+        : issue || (state?.status || '') + (state?.working ? '  ·  Return queues a message' : '')
+    $('status').title = $('status').textContent
   }
   function dispatch(kind, extra = {}) {
     if (pending || sending || !online || (submits(kind) && $('send').disabled)) return
@@ -170,6 +183,7 @@ export function createAgent(host, initial, post, dialogs) {
         forward(message)
       }
     }
+    edit.setAttribute('aria-busy', String(draft.dirty))
     post({ kind: 'draftStatus' })
     update()
   }
@@ -194,8 +208,18 @@ export function createAgent(host, initial, post, dialogs) {
       }
       picker.append(group)
     }
-    if (!currentModel())
-      picker.add(new Option(selection.model || 'No provider available', '', true, true))
+    if (!currentModel()) {
+      const missing = new Option(
+        selection.model
+          ? selection.instanceId + ' · ' + selection.model + ' (unavailable)'
+          : 'Choose a provider',
+        '',
+        true,
+        true,
+      )
+      missing.disabled = true
+      picker.add(missing)
+    }
     picker.title = picker.selectedOptions[0]?.textContent || 'Provider and model'
     $('mode').value = interaction
     $('mode').hidden = currentProvider()?.interaction === false
@@ -203,10 +227,14 @@ export function createAgent(host, initial, post, dialogs) {
     const access = $('runtime')
     access.replaceChildren()
     for (const k of Object.keys(modes)) {
-      if (!supported?.length || supported.includes(k) || runtime === k)
-        access.add(new Option(modes[k], k))
+      if (supportedMode(k, supported)) access.add(new Option(modes[k], k))
     }
-    access.value = runtime
+    if (supportedMode(runtime, supported)) access.value = runtime
+    else {
+      const missing = new Option('Choose permissions', '', true, true)
+      missing.disabled = true
+      access.add(missing)
+    }
     access.dataset.access = runtime
     access.title = 'Agent permissions · ' + (modes[runtime] || runtime)
     const descriptor = currentModel()?.options?.find(
@@ -226,15 +254,19 @@ export function createAgent(host, initial, post, dialogs) {
   }
   function renderOptions() {
     const container = $('model-options')
+    const key = JSON.stringify([selection, currentModel()?.options, currentProvider()?.id, state.thread])
+    if (optionsKey === key) return
+    optionsKey = key
     container.replaceChildren()
     const descriptors = (currentModel()?.options || []).filter(
       (o) =>
         o.role !== 'reasoning' && (o.type === 'boolean' || (o.type === 'select' && o.options?.length)),
     )
-    $('options').hidden = !descriptors.length
-    if (!descriptors.length) container.hidden = true
+    $('options').hidden = !currentProvider()
+    if ($('options').hidden) container.hidden = true
     for (const descriptor of descriptors) {
       const label = node('label', descriptor.label)
+      label.title = descriptor.description || descriptor.label
       const value =
         selection.options?.find((o) => o.id === descriptor.id)?.value ?? descriptor.currentValue
       const control = node(descriptor.type === 'boolean' ? 'input' : 'select')
@@ -252,12 +284,31 @@ export function createAgent(host, initial, post, dialogs) {
             ),
           )
       }
-      control.onchange = () => {
+      control.onchange = async () => {
+        const next = control.type === 'checkbox' ? control.checked : control.value
+        if (descriptor.role === 'mode') {
+          const description = control.selectedOptions?.[0]?.textContent ?? String(next)
+          const allowed = await dialogs.confirm(
+            'Change the agent’s own mode?',
+            descriptor.label +
+              ' · ' +
+              description +
+              '\nThis option can change which actions the provider asks you to approve.',
+            'Change mode',
+          )
+          if (!control.isConnected) return
+          if (!allowed || !online || pending || state.working) {
+            optionsKey = ''
+            renderOptions()
+            update()
+            return
+          }
+        }
         selection = {
           ...selection,
           options: [
             ...(selection.options || []).filter((o) => o.id !== descriptor.id),
-            { id: descriptor.id, value: control.type === 'checkbox' ? control.checked : control.value },
+            { id: descriptor.id, value: next },
           ],
         }
         changed('model')
@@ -265,14 +316,24 @@ export function createAgent(host, initial, post, dialogs) {
       label.append(control)
       container.append(label)
     }
+    if (selection.options?.length) {
+      container.append(
+        button('Reset options', () => {
+          selection = { instanceId: selection.instanceId, model: selection.model }
+          changed('model')
+        }),
+      )
+    }
+    if (currentProvider())
+      container.append(button('Refresh models for this checkout', () => dispatch('catalog')))
   }
   $('options').onclick = () => {
     $('model-options').hidden = !$('model-options').hidden
   }
   function changed(kind) {
     renderModels()
-    update()
     renderOptions()
+    update()
     if (state.thread) dispatch(kind)
     else {
       prefs = { selection, runtime, interaction }
@@ -282,8 +343,10 @@ export function createAgent(host, initial, post, dialogs) {
   $('model').onchange = () => {
     if (!$('model').value) return
     selection = JSON.parse($('model').value)
-    const supported = currentProvider()?.modes
-    if (!state.thread && supported?.length && !supported.includes(runtime)) runtime = supported[0]
+    if (!state.thread) {
+      runtime = initialMode(runtime, currentProvider()?.modes)
+      if (currentProvider()?.interaction === false) interaction = 'default'
+    }
     changed('model')
   }
   $('effort').onchange = () => {
@@ -299,8 +362,28 @@ export function createAgent(host, initial, post, dialogs) {
     interaction = $('mode').value
     changed('mode')
   }
-  $('runtime').onchange = () => {
-    runtime = $('runtime').value
+  $('runtime').onchange = async () => {
+    const next = $('runtime').value
+    const previous = runtime
+    const rank = Object.keys(modes)
+    if (!supportedMode(next, currentProvider()?.modes)) return
+    if (rank.indexOf(next) > rank.indexOf(previous)) {
+      $('runtime').value = previous
+      const message =
+        next === 'full-access'
+          ? 'Full access can run commands and change files without asking. Provider checks and your own ask rules may still apply.'
+          : 'T3 may approve more actions automatically for this conversation.'
+      if (
+        !(await dialogs.confirm('Use ' + modes[next] + '?', message, 'Change permissions')) ||
+        runtime !== previous ||
+        !online ||
+        pending ||
+        state.working ||
+        !supportedMode(next, currentProvider()?.modes)
+      )
+        return
+    }
+    runtime = next
     changed('runtime')
   }
 
@@ -646,19 +729,19 @@ export function createAgent(host, initial, post, dialogs) {
         'detail',
       ),
     )
-    for (const o of q.options ?? [
-      { decision: 'decline', label: 'Decline' },
-      { decision: 'accept', label: 'Allow once' },
-      { decision: 'acceptForSession', label: 'Allow this session' },
-      { decision: 'cancel', label: 'Cancel' },
-    ]) {
-      if (o.decision.startsWith('accept') && !q.prompt?.trim()) continue
+    if (q.settingsRequired)
+      panel.append(node('div', 'Project-wide permissions require settings access in T3 Code.', 'detail'))
+    if (!q.options?.length) panel.append(node('div', 'There is no available response in this session.'))
+    for (const o of q.options ?? []) {
       const b = button(o.label, async () => {
         if (o.decision === 'acceptForSession' || o.decision === 'acceptAlways' || o.warning) {
           if (
             !(await dialogs.confirm(
               o.label,
-              o.warning || 'This permission may apply to later actions in this session.',
+              o.warning ||
+                (o.decision === 'acceptAlways'
+                  ? 'This provider can remember the permission for future sessions.'
+                  : 'This permission may apply to later actions in this session.'),
               'Confirm',
             ))
           )
@@ -746,26 +829,18 @@ export function createAgent(host, initial, post, dialogs) {
     if (!online) $('notice').hidden = true
     online = true
     state = m
-    if (fresh || m.thread || !currentModel()) {
+    if (fresh || m.thread || !selection?.instanceId) {
       selection = m.selection
       runtime = m.runtime
       interaction = m.interaction
     }
-    if (
-      fresh &&
-      !m.thread &&
-      prefs?.selection &&
-      m.providers.some(
-        (p) =>
-          p.ready &&
-          p.id === prefs.selection.instanceId &&
-          p.models.some((o) => o.slug === prefs.selection.model),
-      )
-    ) {
+    if (fresh && !m.thread && prefs?.selection) {
       selection = prefs.selection
       runtime = prefs.runtime
       interaction = prefs.interaction
     }
+    if (m.unavailable && fresh)
+      notice('The workspace folder is unavailable. Restore the original checkout, then reconnect.', true)
     $('diff').hidden = !m.changes
     $('location').textContent = m.path.split('/').filter(Boolean).slice(-2).join(' / ')
     $('location').title = m.path

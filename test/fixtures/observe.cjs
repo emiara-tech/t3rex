@@ -12,8 +12,11 @@ const record = (info) => appendFileSync(process.env.T3REX_OBSERVATIONS, JSON.str
 record({ name: 'started', pid: child.pid })
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
-  if (line.startsWith('{"observation":')) record(JSON.parse(line).observation)
-  else child.stdin.write(line + '\n')
+  if (line.startsWith('{"observation":')) {
+    const observation = JSON.parse(line).observation
+    record(observation)
+    if (observation.name === 'interrupt') child.kill('SIGKILL')
+  } else child.stdin.write(line + '\n')
 })
 lines.on('close', () => child.stdin.end())
 child.stdin.on('error', () => {})

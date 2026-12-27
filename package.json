@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:integration": "node --test test/server.integration.ts",
-    "test:service": "node --test test/service.integration.ts",
+    "test:service": "node --test --test-concurrency=1 test/service.integration.ts test/drivers.integration.ts",
     "test:desktop": "bash scripts/test-desktop.sh",
     "assets": "node scripts/assets.mjs"
   },

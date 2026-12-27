@@ -18,7 +18,7 @@ function ours(pid: number, leader: number) {
   return Number(group.trim()) === leader
 }
 
-export async function fixture() {
+export async function fixture(withDrivers = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 't3rex-test-')))
   const home = join(root, '.t3')
   const cwd = join(root, 'Test Project')
@@ -37,10 +37,48 @@ export async function fixture() {
   const options = { home, cli }
   const acp = fileURLToPath(new URL('acp.mjs', import.meta.url))
   const instanceId = 'acpRegistry_rexfixture'
+  const witness = join(root, 'driver-methods')
+  const bin = join(root, 'fixture-bin')
+  const peers: Record<string, unknown> = {}
+  if (withDrivers) {
+    await mkdir(bin)
+    await writeFile(witness, '')
+    const executable = fileURLToPath(new URL('drivers.mjs', import.meta.url))
+    const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'"
+    for (const name of ['codex', 'claude', 'vibe-acp']) {
+      const args =
+        name === 'vibe-acp'
+          ? [process.execPath, acp, join(root, 'resume-stream')]
+          : [process.execPath, executable, name, witness]
+      const binaryPath = join(bin, name)
+      await writeFile(binaryPath, '#!/bin/sh\nexec ' + args.map(quote).join(' ') + ' "$@"\n', {
+        mode: 0o700,
+      })
+      if (name === 'vibe-acp') continue
+      const driver = name === 'codex' ? 'codex' : 'claudeAgent'
+      const homePath = join(root, '.' + name)
+      await mkdir(homePath)
+      peers[driver] = {
+        driver,
+        displayName: name + ' (fixture)',
+        enabled: true,
+        config: { binaryPath, homePath, customModels: ['t3rex-' + name + '-fixture'] },
+      }
+    }
+  }
   const disabled = Object.fromEntries(
-    ['codex', 'claudeAgent', 'antigravity', 'cursor', 'opencode', 'pi', 'kiro', 'muse', 'fx'].map(
-      (driver) => [driver, { driver, enabled: false }],
-    ),
+    [
+      'codex',
+      'claudeAgent',
+      'antigravity',
+      'cursor',
+      'opencode',
+      'pi',
+      'kiro',
+      'muse',
+      'fx',
+      'githubCopilot',
+    ].map((driver) => [driver, { driver, enabled: false }]),
   )
   await writeFile(
     join(home, 'userdata', 'settings.json'),
@@ -49,14 +87,15 @@ export async function fixture() {
       defaultModelSelection: { instanceId, model: 'local' },
       providerInstances: {
         ...disabled,
+        ...peers,
         [instanceId]: {
           driver: 'acpRegistry',
-          displayName: 'Fixture',
+          displayName: withDrivers ? 'Mistral Vibe (fixture)' : 'Fixture',
           enabled: true,
           config: {
             source: 'local',
-            commandPath: process.execPath,
-            commandArgs: [acp, join(root, 'resume-stream')],
+            commandPath: withDrivers ? join(bin, 'vibe-acp') : process.execPath,
+            commandArgs: withDrivers ? [] : [acp, join(root, 'resume-stream')],
             customModels: ['local', 'other'],
           },
         },
@@ -67,7 +106,7 @@ export async function fixture() {
     cwd,
     env: {
       HOME: root,
-      PATH: process.env.PATH,
+      PATH: withDrivers ? bin + ':/usr/bin:/bin' : process.env.PATH,
       T3CODE_HOME: home,
       T3CODE_NO_ANALYTICS: '1',
       LANG: 'en_US.UTF-8',
@@ -103,7 +142,8 @@ export async function fixture() {
     if (error || child.exitCode !== null || child.signalCode) break
     try {
       const server = await runtime(options)
-      if (child.pid && ours(server.pid, child.pid)) return { cwd, options, instanceId, cleanup, server }
+      if (child.pid && ours(server.pid, child.pid))
+        return { cwd, options, instanceId, cleanup, server, witness }
     } catch {}
     await delay(125)
   }

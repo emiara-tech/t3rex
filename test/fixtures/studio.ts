@@ -20,6 +20,8 @@ export type Book = {
 
 type AgentEvent = {
   kind: string
+  status?: string
+  lastError?: string
   ready?: boolean
   working?: boolean
   project?: string
@@ -27,6 +29,7 @@ type AgentEvent = {
   thread: string | null
   nonce?: string
   selection: { instanceId: string; model: string }
+  providers: { id: string; driver: string; name: string; ready: boolean; models: { slug: string }[] }[]
   runtime: string
   interaction: string
   message: string

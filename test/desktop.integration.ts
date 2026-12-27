@@ -30,7 +30,7 @@ test(
         '1',
         'Run on a private Xvfb display via scripts/test-desktop.sh',
       )
-    const { t3, cwd, options, close } = await isolated()
+    const { t3, cwd, options, close, witness } = await isolated(true)
     let cleanup: () => Promise<void> = async () => {}
     t.after(async () => {
       try {
@@ -42,6 +42,16 @@ test(
     const root = dirname(cwd),
       profile = join(root, 'workspace'),
       records = join(root, 'observations.ndjson')
+    await until(
+      'private Codex and Claude fixtures',
+      async () => {
+        const methods = await readFile(witness, 'utf8')
+        return (
+          methods.includes('codex model/list') && methods.includes('claude control_request/initialize')
+        )
+      },
+      30000,
+    )
     const name = mac ? 'T3RexExperimental.app' : 'T3RexExperimental'
     const stage = join(root, name)
     const binary = join(stage, mac ? 'Contents/MacOS/T3RexExperimental' : 'app')
@@ -70,6 +80,7 @@ test(
       [
         '#!/bin/sh',
         'export PS1="local $ "',
+        'printf "%s\\n" "$$" >> "$HOME/shell-starts"',
         'printf "shell-ready\\n"',
         mac ? 'if mkdir "$HOME/first" 2>/dev/null; then ' + pipe + '; fi' : '',
         'exec /bin/bash --noprofile --norc -i',
@@ -215,6 +226,7 @@ test(
       xdo('type', '--delay', '5', pipe)
       xdo('key', 'Return')
     }
+    await stageReached('options')
     await stageReached('draft')
     assert.equal(t3.directory.threads.size, 0, 'Shell must leave the draft unsent')
     if (!mac) {
@@ -269,6 +281,10 @@ test(
     await snap('approval')
     if (!mac) xdo(...at(approval), 'click', '1')
     await stageReached('checkout')
+    await stageReached('interrupt')
+    await stageReached('reconnected')
+    await stageReached('codex')
+    await stageReached('claude')
     await stageReached('done')
     const list = await panes()
     assert.equal(list.filter((p) => p.kind === 'shell' && p.started).length, 2)
@@ -276,9 +292,15 @@ test(
       list.every((p) => p.folder === cwd),
       'Shell and agent must use the same checkout',
     )
-    const agent = list.find((p) => p.kind === 'agent')!
+    const agent = list.find((p) => p.kind === 'agent' && p.draft)!
     assert.equal(agent.draft, 'Saved, unsent ✓')
     assert.ok(agent.thread && t3.directory.threads.has(agent.thread))
-    assert.equal(t3.directory.threads.size, 1)
+    const selected = t3.directory.threads.get(agent.thread)?.modelSelection.options
+    assert.ok(selected?.some((o) => o.id === 'effort' && o.value === 'high'))
+    assert.ok(selected?.some((o) => o.id === 'compact' && o.value === true))
+    assert.equal(t3.directory.threads.size, 3)
+    const methods = await readFile(witness, 'utf8')
+    assert.ok(methods.includes('codex turn/start') && methods.includes('claude user'))
+    assert.equal((await readFile(join(root, 'shell-starts'), 'utf8')).trim().split('\n').length, 2)
   },
 )

@@ -11,6 +11,27 @@ test('T3 Code with an isolated local ACP peer', { timeout: 90000 }, async (t) =>
   t.after(close)
   const errors: Error[] = []
   t3.onError = (e) => errors.push(e)
+  await t.test(
+    'passes selected effort and boolean controls through the real provider adapter',
+    async () => {
+      const withOptions = await t3.launch(
+        {
+          ...draft,
+          modelSelection: {
+            ...draft.modelSelection,
+            options: [
+              { id: 'effort', value: 'high' },
+              { id: 'compact', value: true },
+            ],
+          },
+        },
+        'check-options',
+      )
+      t3.open(withOptions)
+      await until('provider configuration', () => !!t3.timeline?.lastAnswer)
+      assert.match(t3.timeline!.lastAnswer!, /Effort high, compact true, mode ask/)
+    },
+  )
   const id = await t3.launch(draft, 'Test the terminal')
   t3.open(id)
   const current = () => t3.directory.threads.get(id)!

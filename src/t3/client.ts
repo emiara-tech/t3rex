@@ -9,6 +9,7 @@ import type {
   DetailEvent,
   ShellEvent,
   Project,
+  Provider,
   Thread,
   Item,
   Page,
@@ -99,6 +100,28 @@ export class T3 {
   }
   async refreshConfig() {
     this.#setConfig(await this.rpc.call<Config>('server.getConfig', {}))
+    this.onChange()
+  }
+  async refreshCatalog(instanceId: string, cwd: string) {
+    // Explicit, checkout-scoped discovery. Never ask the server to reload
+    // secrets or start sessions to bypass the model cache.
+    const { providers } = await this.rpc.call<{ providers: Provider[] }>('server.refreshProviders', {
+      instanceId,
+      cwd,
+      workspaceSnapshotsOnDemand: true,
+    })
+    const reply = providers.find((p) => p.instanceId === instanceId)
+    const provider = this.directory.config.providers.find((p) => p.instanceId === instanceId)
+    const snapshot = reply?.workspaceSnapshots?.find((s) => s.cwd === cwd)
+    if (!reply || !provider || reply.driver !== provider.driver)
+      throw Error('The provider changed. Reconnect first.')
+    if (snapshot?.fallbackCwd) throw Error('This checkout is missing. No fallback folder was selected.')
+    if (snapshot?.modelsPending) throw Error('T3 is still discovering models. Refresh again shortly.')
+    if (snapshot)
+      provider.workspaceSnapshots = [
+        snapshot,
+        ...(provider.workspaceSnapshots ?? []).filter((s) => s.cwd !== cwd).slice(0, 31),
+      ]
     this.onChange()
   }
   stop() {

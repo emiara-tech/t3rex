@@ -30,10 +30,19 @@ export interface Project {
 export interface ModelOption {
   id: string
   label: string
+  description?: string
   type: 'boolean' | 'select'
   currentValue?: boolean | string
   role?: 'reasoning' | 'mode'
   options?: { id: string; label: string; description?: string; isDefault?: boolean }[]
+}
+export type WorkspaceSnapshot = {
+  cwd: string
+  fallbackCwd?: string
+  checkedAt: string
+  modelsPending?: boolean
+  models?: Model[]
+  optionDescriptors?: ModelOption[]
 }
 export interface Model {
   slug: string
@@ -55,6 +64,7 @@ export interface Provider {
   auth?: { status: string }
   message?: string
   models: Model[]
+  workspaceSnapshots?: WorkspaceSnapshot[]
   supportedRuntimeModes?: Runtime[]
   showInteractionModeToggle?: boolean
 }

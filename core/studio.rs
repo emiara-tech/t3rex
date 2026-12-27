@@ -383,6 +383,7 @@ impl Studio {
                     | "retry"
                     | "stop"
                     | "model"
+                    | "catalog"
                     | "runtime"
                     | "mode"
                     | "fork"
@@ -463,7 +464,6 @@ impl Studio {
                 p.thread = Some(t.into());
                 if let Some(folder) = data["path"].as_str().map(PathBuf::from)
                     && folder.is_absolute()
-                    && folder.is_dir()
                 {
                     p.folder = folder;
                 }

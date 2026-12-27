@@ -1,0 +1,147 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { dirname, join, resolve } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { isolated, until } from './fixtures/connect.ts'
+import { studio } from './fixtures/studio.ts'
+
+test(
+  'the shared agent service uses T3’s Codex, Claude and Vibe transports',
+  { timeout: 120_000 },
+  async (t) => {
+    const { t3, cwd, options, instanceId, close, witness } = await isolated(true)
+    const home = dirname(cwd)
+    const tools = resolve(
+      'dist',
+      process.platform === 'darwin' ? 'T3RexExperimental.app/Contents/Helpers' : 'T3RexExperimental/bin',
+    )
+    const service = studio(join(tools, 't3rex-core'), {
+      HOME: home,
+      PATH: process.env.PATH,
+      LANG: 'en_US.UTF-8',
+      TMPDIR: process.env.TMPDIR,
+      T3REX_CLI: options.cli,
+      T3CODE_HOME: options.home,
+      T3REX_HOME: join(home, 'workspace'),
+      T3CODE_NO_ANALYTICS: '1',
+    })
+    const calls = () => readFile(witness, 'utf8')
+    t.after(async () => {
+      try {
+        await service.stop()
+      } finally {
+        await close()
+      }
+    })
+    // Require evidence from both private executables before submitting anything.
+    await until(
+      'fixture discovery',
+      async () => {
+        const methods = await calls()
+        return (
+          methods.includes('codex model/list') && methods.includes('claude control_request/initialize')
+        )
+      },
+      30000,
+    )
+    const agents = [
+      {
+        driver: 'codex',
+        id: 'codex',
+        model: 't3rex-codex-fixture',
+        label: 'Codex',
+        call: 'codex turn/start',
+      },
+      {
+        driver: 'claudeAgent',
+        id: 'claudeAgent',
+        model: 't3rex-claude-fixture',
+        label: 'Claude',
+        call: 'claude user',
+      },
+      { driver: 'acpRegistry', id: instanceId, model: 'local', label: 'Vibe' },
+    ]
+    const first = await service.book(
+      (b) => !!b.sessions.length,
+      service.send({ op: 'open', folder: cwd, kind: 'agent' }),
+    )
+    const source = Object.keys(first.panes)[0]
+    assert.equal(first.panes[source].kind, 'agent')
+    const paneIds = [source]
+    for (const place of ['split', 'below']) {
+      const next = await service.book(
+        (b) => Object.keys(b.panes).length === paneIds.length + 1,
+        service.send({ op: 'add', kind: 'agent', source, place }),
+      )
+      paneIds.push(Object.keys(next.panes).find((id) => !paneIds.includes(id))!)
+    }
+    const threads = new Set<string>()
+    for (const [index, entry] of agents.entries()) {
+      await t.test(entry.label + ' in an agent pane', async () => {
+        const id = paneIds[index]
+        const view = await service.agent(
+          id,
+          (m) =>
+            m.kind === 'state' &&
+            !!m.ready &&
+            !!m.providers?.some(
+              (p) =>
+                p.id === entry.id &&
+                p.driver === entry.driver &&
+                p.ready &&
+                p.models.some((o) => o.slug === entry.model),
+            ),
+        )
+        const provider = view.providers.find((p) => p.id === entry.id)!
+        assert.match(provider.name, /fixture/i)
+        assert.equal(view.path, cwd)
+        assert.equal(view.thread, null)
+        const selection = { instanceId: entry.id, model: entry.model }
+        const text = 'fixture-' + entry.label.toLowerCase()
+        const mark = service.send({ op: 'draft', id, text, base: '' })
+        await service.wait('saved prompt', (e) => e.id === id && e.op === 'saved', mark)
+        const begin = service.send({
+          op: 'action',
+          id,
+          data: {
+            kind: 'send',
+            text,
+            nonce: text,
+            selection,
+            thread: null,
+            checkout: cwd,
+            runtime: 'approval-required',
+            interaction: 'default',
+          },
+        })
+        const response = await service.agent(id, (m) => m.nonce === text, begin)
+        assert.equal(response.kind, 'ok', response.message)
+        const result = await service.agent(
+          id,
+          (m) =>
+            !!m.thread &&
+            m.kind === 'state' &&
+            !!m.ready &&
+            !m.working &&
+            (m.rows?.some((r) => r.text?.includes('local adapter response.')) === true ||
+              m.status === 'Failed'),
+          begin,
+        )
+        const answer = result.rows?.find((r) => r.type === 'assistant_message')
+        assert.equal(answer?.text, '**' + entry.label + '** local adapter response.', result.lastError)
+        assert.equal(result.selection.instanceId, selection.instanceId)
+        assert.equal(result.selection.model, selection.model)
+        assert.equal(result.runtime, 'approval-required')
+        assert.ok(!threads.has(result.thread!))
+        threads.add(result.thread!)
+        if (entry.call) assert.ok((await calls()).includes(entry.call))
+        await until(
+          'authoritative thread',
+          () => t3.directory.threads.get(result.thread!)?.status === 'completed',
+        )
+      })
+    }
+    assert.equal(threads.size, 3)
+    assert.equal(t3.directory.threads.size, 3)
+  },
+)

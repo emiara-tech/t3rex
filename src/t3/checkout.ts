@@ -1,13 +1,14 @@
 // T3 is authoritative about projects and known worktrees. A shell may also
 // be in a freshly created linked worktree with no T3 thread yet.
 import { execFileSync } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import type { Directory } from './state.ts'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
+import { containsPath, type Directory } from './state.ts'
 import type { Project } from './types.ts'
 
-export type Checkout = { root: string; main?: string }
+export type Checkout = { root: string; main?: string; gitDir?: string }
 export function checkout(folder: string): Checkout | undefined {
+  if (!isAbsolute(folder)) return
   let root = folder
   while (!existsSync(join(root, '.git'))) {
     if (dirname(root) === root) return
@@ -33,12 +34,46 @@ export function checkout(folder: string): Checkout | undefined {
       .map((s) => s.slice(9))
     const main = records[0]
     if (main && records.some((path) => path === root) && !records.includes('')) {
-      return { root, main: realpathSync.native(main) }
+      const metadata = statSync(join(root, '.git'), { bigint: true })
+      return { root, main: realpathSync.native(main), gitDir: metadata.dev + ':' + metadata.ino }
     }
   } catch {
     /* an unavailable repository must not fall back to an outer project */
   }
   return { root }
+}
+
+// Keep a local directory identity alongside the displayed path. A worktree may
+// be removed or replaced while a pane is detached or a permission card is open.
+export function bindFolder(path: string) {
+  try {
+    if (!isAbsolute(path)) return
+    const info = statSync(path, { bigint: true })
+    if (!info.isDirectory()) return
+    const canonical = realpathSync.native(path)
+    const git = checkout(canonical)
+    if (git && !git.main) return
+    return { path, canonical, identity: info.dev + ':' + info.ino, git }
+  } catch {
+    return
+  }
+}
+export type Folder = ReturnType<typeof bindFolder>
+
+export function checkFolder(bound: Folder, path: string) {
+  const actual = bindFolder(path)
+  if (
+    !bound ||
+    !actual ||
+    bound.path !== path ||
+    actual.canonical !== bound.canonical ||
+    actual.identity !== bound.identity ||
+    actual.git?.root !== bound.git?.root ||
+    actual.git?.main !== bound.git?.main ||
+    actual.git?.gitDir !== bound.git?.gitDir
+  )
+    throw Error('The checkout changed or is unavailable. Reconnect and review it before continuing.')
+  return actual
 }
 
 export function conversationContext(
@@ -56,13 +91,17 @@ export function conversationContext(
     worktree = current.worktreePath ?? undefined
   } else if (
     match?.worktreePath &&
-    (!git || match.worktreePath === git.root) &&
+    git?.main &&
+    match.worktreePath === git.root &&
+    git.main !== git.root &&
+    d.projects.get(match.projectId)?.workspaceRoot === git.main &&
     (!base || match.worktreePath.length >= base.workspaceRoot.length)
   ) {
     project = d.projects.get(match.projectId)
     worktree = match.worktreePath
   } else if (
     base &&
+    containsPath(base.workspaceRoot, p.folder) &&
     (!git || base.workspaceRoot === git.root || base.workspaceRoot.startsWith(git.root + '/'))
   ) {
     project = base
@@ -71,7 +110,7 @@ export function conversationContext(
     if (project) worktree = git.root
   }
   const path = worktree ?? project?.workspaceRoot ?? p.folder
-  const draft = d.draft(project)
+  const draft = d.draft(project, worktree)
   // Explicit "here" overrides a project's normal new-worktree default.
   draft.workspaceStrategy = worktree
     ? { type: 'existing_worktree', worktreePath: worktree }

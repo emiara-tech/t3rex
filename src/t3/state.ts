@@ -1,4 +1,5 @@
 import { resolve, relative, isAbsolute, sep } from 'node:path'
+import { initialMode, modelsForFolder } from './policy.ts'
 import type {
   Config,
   Draft,
@@ -8,7 +9,6 @@ import type {
   ShellEvent,
   Selection,
   Model,
-  Runtime,
   DetailEvent,
   Item,
   Run,
@@ -18,13 +18,6 @@ import type {
   Checkpoint,
 } from './types.ts'
 
-export const runtimeNames: Record<Runtime, string> = {
-  'approval-required': 'Ask first',
-  'auto-accept-edits': 'Accept edits',
-  auto: 'Auto',
-  'full-access': 'Full access',
-}
-export const runtimeChoices = Object.keys(runtimeNames) as Runtime[]
 export const activeStatuses = new Set(['starting', 'running', 'waiting', 'preparing'])
 export const isActive = (t?: Thread) =>
   Boolean(t && (t.activeRunId || t.activityRunStatus || activeStatuses.has(t.status)))
@@ -34,7 +27,8 @@ export const isWorking = (t?: Thread) =>
     (isActive(t) || t.status === 'queued' || t.runningSubagentCount || t.pendingBackgroundTasks?.length),
   )
 export function status(t: Thread): string {
-  if (t.pendingRuntimeRequest) return t.pendingRuntimeRequest.kind === 'user_input' ? 'Question' : 'Review'
+  if (t.pendingRuntimeRequest)
+    return t.pendingRuntimeRequest.kind === 'user_input' ? 'Question' : 'Review'
   if (t.latestRunStopRequested && isActive(t)) return 'Stopping'
   if (t.status === 'failed' && !isActive(t)) return 'Failed'
   if (t.activityRunStatus === 'waiting' || t.status === 'waiting') return 'Waiting'
@@ -94,7 +88,9 @@ export class Directory {
         // A second "snapshot" can carry only repository identity enrichment.
         // T3's environmentShells reducer keeps the authoritative shell in that case.
         if (event.resolvedRepositoryIdentityRoots !== undefined) break
-        this.projects = new Map(event.snapshot.projects.filter((p) => !p.archivedAt).map((p) => [p.id, p]))
+        this.projects = new Map(
+          event.snapshot.projects.filter((p) => !p.archivedAt).map((p) => [p.id, p]),
+        )
         this.threads = new Map(
           event.snapshot.threads.filter((t) => !t.archivedAt && !t.deletedAt).map((t) => [t.id, t]),
         )
@@ -166,7 +162,9 @@ export class Directory {
       )[0]
   }
   recent(projectId?: string): Thread[] {
-    return [...this.threads.values()].filter((t) => !projectId || t.projectId === projectId).sort(byRecent)
+    return [...this.threads.values()]
+      .filter((t) => !projectId || t.projectId === projectId)
+      .sort(byRecent)
   }
   provider(selection: Selection) {
     return this.config.providers.find((p) => p.instanceId === selection.instanceId)
@@ -174,15 +172,22 @@ export class Directory {
   model(selection: Selection) {
     return this.provider(selection)?.models.find((m) => m.slug === selection.model)
   }
-  providers(projectId: string) {
+  providers(projectId: string, path?: string) {
     const overrides = this.config.settings.projectSettingsOverrides?.[projectId]?.providerInstances
-    return this.config.providers.filter((p) => p.enabled && overrides?.[p.instanceId]?.enabled !== false)
+    return this.config.providers
+      .filter(
+        (p) =>
+          p.enabled &&
+          (overrides?.[p.instanceId]?.enabled ??
+            this.config.settings.providerInstances?.[p.instanceId]?.enabled) !== false,
+      )
+      .map((p) => (path ? { ...p, models: modelsForFolder(p, path) } : p))
   }
   draft(project?: Project, worktreePath?: string | null): Draft {
     const projectId = project?.id ?? ''
     const settings = this.config.settings
     const local = settings.projectSettingsOverrides?.[projectId]
-    const providers = this.providers(projectId).filter(available)
+    const providers = this.providers(projectId, worktreePath ?? project?.workspaceRoot).filter(available)
     const known = [
       local?.defaultModelSelection,
       project?.defaultModelSelection,
@@ -207,7 +212,7 @@ export class Directory {
     return {
       projectId,
       modelSelection: known ?? { instanceId: provider?.instanceId ?? '', model: model?.slug ?? '' },
-      runtimeMode: modes?.length && !modes.includes(runtime) ? modes[0] : runtime,
+      runtimeMode: initialMode(runtime, modes),
       interactionMode: 'default',
       workspaceStrategy: this.isScratch(project)
         ? { type: 'root' }
@@ -311,7 +316,8 @@ export class Timeline {
         const row = update.payload
         const pos = this.#positions.get(row.id)
         if (pos === undefined) {
-          if (row.ordinal < this.#oldestOrdinal && this.#oldestOrdinal !== Infinity && this.cursor) return
+          if (row.ordinal < this.#oldestOrdinal && this.#oldestOrdinal !== Infinity && this.cursor)
+            return
           if (row.ordinal < this.#latestOrdinal) {
             const index = this.rows.findIndex((r) => r.threadId === this.id && r.ordinal > row.ordinal)
             this.rows.splice(index < 0 ? this.rows.length : index, 0, row)
@@ -359,7 +365,9 @@ export class Timeline {
   }
   queuedText(run: Run) {
     const pos = this.#messageRow.get(run.userMessageId)
-    return this.#userText.get(run.userMessageId) ?? (pos === undefined ? undefined : this.rows[pos]?.text)
+    return (
+      this.#userText.get(run.userMessageId) ?? (pos === undefined ? undefined : this.rows[pos]?.text)
+    )
   }
   get pending() {
     return [...this.requests.values()]

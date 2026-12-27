@@ -29,7 +29,31 @@ const options = [
       { value: 'other', name: 'Second fixture' },
     ],
   },
+  {
+    id: 'effort',
+    category: 'thought_level',
+    name: 'Reasoning',
+    type: 'select',
+    currentValue: 'normal',
+    options: [
+      { value: 'normal', name: 'Normal' },
+      { value: 'high', name: 'High' },
+    ],
+  },
+  { id: 'compact', name: 'Compact replies', type: 'boolean', currentValue: false },
+  {
+    id: 'fixtureMode',
+    category: 'mode',
+    name: 'Fixture mode',
+    type: 'select',
+    currentValue: 'ask',
+    options: [
+      { value: 'ask', name: 'Ask first' },
+      { value: 'review', name: 'Review only' },
+    ],
+  },
 ]
+const sessions = new Map()
 let counter = 1000
 function ask(method, params) {
   return new Promise((resolve) => {
@@ -61,9 +85,19 @@ async function processMessage({ method, id, params = {}, result }) {
     case 'session/new':
     case 'session/load':
     case 'session/resume':
-      return reply(id, { sessionId, models, configOptions: options })
-    case 'session/set_config_option':
-      return reply(id, { configOptions: options.map((o) => ({ ...o, currentValue: params.value })) })
+      if (!sessions.has(sessionId)) sessions.set(sessionId, structuredClone(options))
+      reply(id, { sessionId, models, configOptions: sessions.get(sessionId) })
+      update({
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: 'fixture', description: 'Local test command' }],
+      })
+      return
+    case 'session/set_config_option': {
+      const current = sessions.get(sessionId)
+      const choice = current.find((o) => o.id === params.configId)
+      if (choice) choice.currentValue = params.value
+      return reply(id, { configOptions: current })
+    }
     case 'session/cancel':
       tasks.get(sessionId)?.()
       return reply(id)
@@ -76,7 +110,20 @@ async function processMessage({ method, id, params = {}, result }) {
       tasks.set(sessionId, () => control.abort())
       const signal = control.signal
       try {
-        if (text.includes('short-reply')) {
+        if (text.includes('fixture-vibe')) {
+          chunk('**Vibe** local adapter response.')
+        } else if (text.includes('check-options')) {
+          const values = Object.fromEntries(sessions.get(sessionId).map((o) => [o.id, o.currentValue]))
+          chunk(
+            'Effort ' +
+              values.effort +
+              ', compact ' +
+              values.compact +
+              ', mode ' +
+              values.fixtureMode +
+              '.',
+          )
+        } else if (text.includes('short-reply')) {
           chunk('OK')
         } else if (text.includes('check-approval')) {
           const toolCall = {

@@ -52,6 +52,22 @@
     )
     if (!find('#model').value.includes('acpRegistry_rexfixture')) throw Error('Unexpected provider')
     if (!find('#prompt').value.includes('+piped-context')) throw Error('Missing Git patch')
+    await until('provider controls', () => !find('#effort').hidden)
+    const change = (control, value) => {
+      control.value = value
+      control.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    change(find('#effort'), 'high')
+    find('#options').click()
+    find('#model-options input[type="checkbox"]').click()
+    change(find('#model-options select'), 'review')
+    await until('provider mode confirmation', () => document.querySelector('.panel-foot .secondary'))
+    document.querySelector('.panel-foot .secondary').click()
+    await until('cancelled mode change', () => find('#model-options select').value === 'ask')
+    if (find('#effort').value !== 'high' || !find('#model-options input[type="checkbox"]').checked)
+      throw Error('Model controls changed after cancelling a provider mode')
+    find('#options').click()
+    report('options')
     const root = agent(),
       pane = tile('agent')
     report('draft')
@@ -110,6 +126,7 @@
         find('article.answer .language-diff'),
     )
     if (find('#prompt').value) throw Error('Acknowledged prompt remained in editor')
+    if (find('#effort').value !== 'high') throw Error('Lost selected reasoning level')
     report('selection', point(find('#prompt')))
     if (!mac) await until('selected text copied', () => !selection.toString())
     selection.removeAllRanges()
@@ -144,7 +161,49 @@
       () => document.querySelectorAll('.tile[data-kind="shell"] .xterm-rows').length === 2,
     )
     input('Saved, unsent ✓')
-    await wait(300)
+    await until('draft acknowledgement', () => find('#prompt').getAttribute('aria-busy') === 'false')
+    report('interrupt')
+    await until('workspace disconnect', () =>
+      document.querySelector('[aria-label="Connection interrupted"] button.primary'),
+    )
+    document.querySelector('[aria-label="Connection interrupted"] button.primary').click()
+    await until(
+      'live after reconnect',
+      () => find('#send') && !find('#send').disabled && find('#prompt').value === 'Saved, unsent ✓',
+    )
+    if (agent() !== root || !find('#rows').textContent.includes('Permission response was allow.'))
+      throw Error('Conversation lost on reconnect')
+    report('reconnected')
+    for (const [driver, name, label] of [
+      ['codex', 'Codex', 'codex'],
+      ['claudeAgent', 'Claude', 'claude'],
+    ]) {
+      const old = agent()
+      prefix('t')
+      const model = JSON.stringify({ instanceId: driver, model: 't3rex-' + label + '-fixture' })
+      await until(
+        'new agent for ' + driver,
+        () =>
+          agent() &&
+          agent() !== old &&
+          [...find('#model').options].some((o) => !o.parentElement.disabled && o.value === model),
+      )
+      change(find('#model'), model)
+      if (find('#model').value !== model || find('#runtime').value !== 'approval-required')
+        throw Error('Unexpected provider settings')
+      input('fixture-' + label)
+      find('#send').click()
+      await until(
+        'graphical ' + driver + ' reply',
+        () => find('article.answer strong')?.textContent === name && !find('#activity').textContent,
+      )
+      if (find('#model').value !== model) throw Error('Provider changed after sending')
+      report(label)
+    }
+    prefix('b')
+    await until('previous tab', () => find('article.answer strong')?.textContent === 'Codex')
+    prefix('b')
+    await until('original tab', () => agent() === root && find('#prompt').value === 'Saved, unsent ✓')
     report('done')
   } catch (error) {
     const reply = find('article.answer')
