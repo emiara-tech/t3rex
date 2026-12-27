@@ -1,86 +1,91 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src t3rex-image:; form-action 'none'; base-uri 'none'"
-    />
-    <link rel="stylesheet" href="chat.css" />
-    <script defer src="chat.js"></script>
-    <title>Agent</title>
-  </head>
-  <body>
-    <header>
-      <button id="recent" title="Resume a thread in a new tab" aria-label="Thread history">
-        <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg> History
-      </button>
-      <div id="location"></div>
-      <button id="fork" title="Fork this conversation in a new tab" hidden>⑂ Fork</button>
-      <button id="shell" title="Split with a terminal in this checkout">
-        <svg viewBox="0 0 24 24">
-          <rect x="2" y="4" width="20" height="16" rx="3" />
-          <path d="m6 9 3 3-3 3m6 0h5" />
-        </svg>
-        Shell
-      </button>
-    </header>
-    <main id="scroll">
-      <section id="empty">
-        <div class="glyph">
-          <svg viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8 0h7M15 4v6m-3-3h6" /></svg>
-        </div>
-        <h1 id="heading">Connecting to T3 Code…</h1>
-        <div id="hint"></div>
-        <button id="register" hidden>Add this folder to T3</button>
-        <section id="suggestions"></section>
-      </section>
-      <div id="transcript" hidden>
-        <button id="older">Load earlier messages</button>
-        <div id="rows"></div>
-        <div id="activity"></div>
+<header>
+  <button id="recent" title="Resume a thread in a new tab" aria-label="Thread history">
+    <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg> History
+  </button>
+  <div id="location"></div>
+  <button id="diff" title="View file changes since the start of this conversation" hidden>
+    Changes
+  </button>
+  <button id="fork" title="Fork this conversation in a new tab" hidden>⑂ Fork</button>
+  <button id="shell" title="Split with a terminal in this checkout">
+    <svg viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="16" rx="3" />
+      <path d="m6 9 3 3-3 3m6 0h5" />
+    </svg>
+    Shell
+  </button>
+</header>
+<div id="timeline">
+  <main id="scroll">
+    <section id="empty">
+      <div class="glyph">
+        <svg viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8 0h7M15 4v6m-3-3h6" /></svg>
       </div>
-    </main>
-    <aside id="history" hidden>
-      <input
-        type="search"
-        id="find"
-        placeholder="Find a thread in this checkout"
-        aria-label="Find a thread"
-      />
-      <div id="matches"></div>
-    </aside>
-    <footer>
-      <div id="notice" hidden></div>
-      <div id="review" hidden></div>
-      <div id="queue" hidden></div>
-      <div id="tasks" hidden></div>
-      <div id="composer">
-        <textarea
-          id="prompt"
-          rows="2"
-          aria-label="Message"
-          placeholder="Ask about this checkout…"
-          spellcheck="false"
-        ></textarea>
-        <div class="tools">
-          <select id="model" aria-label="Provider and model"></select>
-          <select id="effort" aria-label="Reasoning effort" hidden></select>
-          <select id="mode" title="Interaction mode" aria-label="Interaction mode">
-            <option value="default">Chat</option>
-            <option value="plan">Plan</option>
-          </select>
-          <select id="runtime" aria-label="Permissions"></select>
-          <div class="space"></div>
-          <button id="stop" title="Stop active work" hidden>■ Stop</button>
-          <button id="send" aria-label="Send message" title="Send message" disabled>↑</button>
-        </div>
-      </div>
-      <div class="under">
-        <span id="status">Starting…</span><span class="space"></span
-        ><button id="delegate" hidden>Delegate</button><button id="steer" hidden>Steer</button
-        ><span id="keys">⇧ Return for a new line</span>
-      </div>
-    </footer>
-  </body>
-</html>
+      <h1 id="heading">Connecting to T3 Code…</h1>
+      <div id="hint"></div>
+      <button id="register" hidden>Add this folder to T3</button>
+      <section id="suggestions"></section>
+    </section>
+    <div id="transcript" hidden>
+      <button id="older">Load earlier messages</button>
+      <div id="rows"></div>
+      <div id="activity"></div>
+    </div>
+  </main>
+  <button id="latest" hidden>↓ Latest</button>
+</div>
+<aside id="history" hidden>
+  <input
+    type="search"
+    id="find"
+    maxlength="256"
+    placeholder="Find a thread in this checkout"
+    aria-label="Find a thread"
+  />
+  <div id="matches" aria-label="Conversations"></div>
+  <nav id="history-nav" hidden aria-label="History pages">
+    <button id="previous-page">Previous</button>
+    <small id="history-count" aria-live="polite"></small>
+    <button id="next-page">Next</button>
+  </nav>
+</aside>
+<footer>
+  <div id="notice" hidden></div>
+  <div id="delivery" hidden>
+    Delivery was interrupted. Check History before resending.
+    <button id="reviewed">I checked History</button>
+  </div>
+  <div id="storage" hidden></div>
+  <div id="review" tabindex="-1" role="region" aria-label="Agent request" hidden></div>
+  <div id="queue" role="region" aria-label="Queued messages" hidden></div>
+  <div id="tasks" role="region" aria-label="Delegated tasks" hidden></div>
+  <div id="model-options" hidden></div>
+  <div id="composer">
+    <textarea
+      id="prompt"
+      rows="2"
+      aria-label="Message"
+      placeholder="Ask about this checkout…"
+      spellcheck="false"
+    ></textarea>
+    <div class="tools">
+      <select id="model" aria-label="Provider and model"></select>
+      <select id="effort" aria-label="Reasoning effort" hidden></select>
+      <button id="options" hidden title="More model options">Options</button>
+      <select id="mode" title="Interaction mode" aria-label="Interaction mode">
+        <option value="default">Chat</option>
+        <option value="plan">Plan</option>
+      </select>
+      <select id="runtime" aria-label="Permissions"></select>
+      <div class="space"></div>
+      <button id="stop" title="Stop active work" hidden>■ Stop</button>
+      <button id="send" aria-label="Send message" title="Send message" disabled>↑</button>
+    </div>
+  </div>
+  <div class="under">
+    <span id="status">Starting…</span><span class="space"></span
+    ><button id="delegate" title="Send the draft to a child in this checkout" hidden>Delegate</button
+    ><button id="steer" title="Send the draft to the running turn" hidden>Steer</button
+    ><span id="keys">Shift Enter for a new line</span>
+  </div>
+</footer>

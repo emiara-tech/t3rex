@@ -1,0 +1,14 @@
+forma studio
+
+theme
+  studio.base = #121419  scheme=fixed
+  studio.bar = #1b1e25  scheme=fixed
+  studio.label = #eff3f9  scheme=fixed
+  studio.panel = #292d36  scheme=fixed
+  studio.muted = #b5becf  scheme=fixed
+  studio.text = #e5ebf6  scheme=fixed
+  studio.accent = #96f0d2  scheme=fixed
+  studio.button = #233c38  scheme=fixed
+  studio.status = #b6bfce  scheme=fixed
+  studio.key = #a4decc  scheme=fixed
+  studio.secondary = #c4cddd  scheme=fixed

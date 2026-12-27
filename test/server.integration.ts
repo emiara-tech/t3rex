@@ -11,6 +11,27 @@ test('T3 Code with an isolated local ACP peer', { timeout: 90000 }, async (t) =>
   t.after(close)
   const errors: Error[] = []
   t3.onError = (e) => errors.push(e)
+  await t.test(
+    'passes selected effort and boolean controls through the real provider adapter',
+    async () => {
+      const withOptions = await t3.launch(
+        {
+          ...draft,
+          modelSelection: {
+            ...draft.modelSelection,
+            options: [
+              { id: 'effort', value: 'high' },
+              { id: 'compact', value: true },
+            ],
+          },
+        },
+        'check-options',
+      )
+      t3.open(withOptions)
+      await until('provider configuration', () => !!t3.timeline?.lastAnswer)
+      assert.match(t3.timeline!.lastAnswer!, /Effort high, compact true, mode ask/)
+    },
+  )
   const id = await t3.launch(draft, 'Test the terminal')
   t3.open(id)
   const current = () => t3.directory.threads.get(id)!
@@ -82,11 +103,42 @@ test('T3 Code with an isolated local ACP peer', { timeout: 90000 }, async (t) =>
     await until('a fresh snapshot', () => view().loaded && view().queued.length === 1)
     const run = view().queued[0]
     assert.equal(view().queuedText(run), 'held message')
+    assert.ok(view().queuedUserMessage(run))
+    await t3.editQueue(id, run.id, 'revised message')
+    await until('edited turn in queue', () => view().queuedText(run) === 'revised message')
     await t3.cancelQueue(id, run.id)
     await until('queue empty', () => view().queued.length === 0)
     await t3.stopThread(id)
     await until('turn stopped', () => !view().activeRun && !current().activeRunId)
-    assert.ok(!view().rows.some((item) => item.text === 'held message' && view().visible(item)))
+    assert.ok(!view().rows.some((item) => item.text === 'revised message' && view().visible(item)))
+  })
+  await t.test('promotes an existing queued message to steer the current run', async () => {
+    await t3.send(current(), 'hold-open')
+    await until('running before promotion', responding)
+    const target = view().activeRun!.id
+    await t3.send(current(), 'switch focus', 'queue')
+    await until('pending promotion', () => view().queued.some((q) => view().queuedUserMessage(q)))
+    const queued = view().queued.find((q) => view().queuedText(q) === 'switch focus')!
+    await t3.promoteQueue(id, queued.id, target)
+    await until('promoted message', () => finished() && view().queued.length === 0)
+    const shown = view().rows.filter((item) => item.text === 'switch focus' && view().visible(item))
+    assert.equal(shown.length, 1)
+    assert.equal(shown[0].inputIntent, 'promoted_queued_to_steer')
+  })
+  await t.test('starts a specific queued message after stopping a turn', async () => {
+    await t3.send(current(), 'hold-open')
+    await until('running before queue pause', responding)
+    await t3.send(current(), 'short-reply while stopped', 'queue')
+    await until('queued before stop', () => view().queued.some((q) => view().queuedUserMessage(q)))
+    const queued = view().queued[0]
+    await t3.stopThread(id)
+    await until('interrupted before start', () => !view().activeRun && !current().activeRunId)
+    assert.equal(view().queued[0]?.id, queued.id)
+    await t3.startQueue(id, queued.id)
+    await until(
+      'started one held message',
+      () => finished() && !view().queued.length && view().lastAnswer === 'OK',
+    )
   })
   await t.test('drives the orchestration lifecycle with two simulated peers', async () => {
     await t3.send(current(), 'hold-open')

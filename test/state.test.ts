@@ -61,6 +61,63 @@ function directory() {
   return dir
 }
 
+test('the project picker groups worktrees without disclosing thread messages or model selections', () => {
+  const d = directory()
+  d.projects.set('empty', {
+    ...project,
+    id: 'empty',
+    title: 'Tools',
+    workspaceRoot: '/tools',
+    pinnedAt: updatedAt,
+  })
+  const work = {
+    ...thread,
+    worktreePath: '/worktree one',
+    branch: 'topic',
+    latestVisibleMessage: { role: 'user', text: 'private context' },
+  }
+  d.threads.set('b', { ...work, id: 'b' })
+  d.threads.set('c', { ...work, id: 'c' })
+  d.threads.set('stale', { ...work, id: 'stale', projectId: 'removed' })
+  d.threads.set('bad', { ...work, id: 'bad', worktreePath: 'relative' })
+  assert.deepEqual(d.locations(), [
+    { title: 'Tools', path: '/tools', count: 0, worktree: false },
+    { title: 'Demo', path: '/code', count: 1, worktree: false },
+    { title: 'Demo', path: '/worktree one', branch: 'topic', count: 2, worktree: true },
+  ])
+})
+
+test('history pages search all matching conversations and isolate projects and worktrees', () => {
+  const d = directory()
+  for (let i = 0; i < 148; i++) {
+    const id = 'sample-' + i
+    d.threads.set(id, {
+      ...thread,
+      id,
+      updatedAt: new Date(Date.UTC(2026, 2, i + 1)).toISOString(),
+      title: 'First demo ' + String(i).padStart(3, '0'),
+      pinnedAt: i === 1 ? updatedAt : undefined,
+    })
+  }
+  d.threads.set('branch', { ...thread, id: 'branch', worktreePath: '/branch' })
+  d.threads.set('other', { ...thread, id: 'other', projectId: 'unrelated' })
+  const first = d.historyPage(project, '/code', 'a')
+  assert.equal(first.total, 148)
+  assert.equal(first.history[0].id, 'sample-1')
+  const oldest = d.historyPage(project, '/code', 'a', '', 999)
+  assert.equal(oldest.page, 3)
+  assert.equal(oldest.history.at(-1)?.id, 'sample-0')
+  assert.deepEqual(
+    d.historyPage(project, '/code', 'a', 'MODEL-A 000 demo').history.map((t) => t.id),
+    ['sample-0'],
+  )
+  assert.deepEqual(
+    d.historyPage(project, '/branch').history.map((t) => t.id),
+    ['branch'],
+  )
+  assert.equal(d.historyPage(undefined, '/code').total, 0)
+})
+
 test('partial identity snapshots, patches and archive events preserve the correct threads', () => {
   const d = directory()
   d.apply({
@@ -90,7 +147,12 @@ test('path matching honors directory boundaries, tracked folders and the closest
   assert.equal(d.findProject('/documentation/site')?.id, nested.id)
   assert.equal(d.findProject('/code-other'), undefined)
   d.threads.set('a', { ...thread, pinnedAt: updatedAt })
-  const work = { ...thread, id: 'b', worktreePath: '/worktrees/feature', updatedAt: '2026-02-01T00:00:00Z' }
+  const work = {
+    ...thread,
+    id: 'b',
+    worktreePath: '/worktrees/feature',
+    updatedAt: '2026-02-01T00:00:00Z',
+  }
   d.threads.set('b', work)
   assert.equal(d.recent()[0].id, 'a')
   assert.equal(d.latest(project)?.id, 'b')
@@ -105,7 +167,11 @@ test('project defaults, worktree reuse and scratch folders are distinct', () => 
     defaultRuntimeMode: 'approval-required',
     defaultModelSelection: modelSelection,
     projectSettingsOverrides: {
-      p: { defaultModelSelection: selected, defaultRuntimeMode: 'auto', defaultThreadEnvMode: 'worktree' },
+      p: {
+        defaultModelSelection: selected,
+        defaultRuntimeMode: 'auto',
+        defaultThreadEnvMode: 'worktree',
+      },
     },
   }
   const draft = d.draft(project)
@@ -168,6 +234,7 @@ test('held or cancelled messages do not appear as delivered and rolled-back answ
     }),
   })
   assert.equal(timeline.queuedText(timeline.queued[0]), 'Next')
+  assert.equal(timeline.queuedUserMessage(timeline.queued[0]), true)
   assert.equal(timeline.visible(input), false)
   timeline.apply({
     kind: 'event',
@@ -187,4 +254,20 @@ test('held or cancelled messages do not appear as delivered and rolled-back answ
     event: { type: 'run.updated', payload: { ...run, status: 'rolled_back' } },
   })
   assert.equal(timeline.visible({ ...row(3), runId: run.id }), false)
+})
+
+test('notifications and delegated completions stay out of queue controls', () => {
+  const timeline = new Timeline('a')
+  const queued = { ...run, status: 'queued' }
+  for (const extra of [{ notification: {} }, { delegatedCompletion: {} }]) {
+    timeline.apply({
+      kind: 'snapshot',
+      snapshotSequence: 1,
+      projection: view({
+        runs: [queued],
+        messages: [{ id: 'message', role: 'user', text: 'Waking', streaming: false, ...extra }],
+      }),
+    })
+    assert.equal(timeline.queuedUserMessage(queued), false)
+  }
 })

@@ -1,0 +1,38 @@
+[package]
+name = "t3rex-core"
+version = "0.3.0-alpha.1"
+edition = "2024"
+rust-version = "1.100"
+description = "Workspace, terminal sessions and desktop service for T3Rex"
+license = "MIT"
+repository = "https://github.com/emiara-tech/t3rex"
+publish = false
+
+[lib]
+path = "core/lib.rs"
+
+[[bin]]
+name = "t3rex-core"
+path = "core/main.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+imagesize = "0.14"
+libc = "0.2"
+portable-pty = "0.9"
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[[test]]
+name = "pty"
+path = "test/pty.rs"

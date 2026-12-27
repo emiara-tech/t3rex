@@ -1,4 +1,11 @@
-import { githubHeadingSlug } from "./markdownFragments";
+// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
+export function githubHeadingSlug(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
+    .replace(/ /g, "-");
+}
 
 // Footnotes, container directives and display math can tie blocks together.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?::::|\$\$|\\\[)|\[\^/m;
@@ -20,9 +27,48 @@ const continuesBlock = (line: string) => /^[ \t]/.test(line) || LIST_ITEM_PATTER
 // Claude insight fences render as one callout, so they stay in one block until the closing rule.
 const INSIGHT_OPEN_PATTERN = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
 const INSIGHT_CLOSE_PATTERN = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
-// An ATX heading, also inside a list item or blockquote; group 1 is its text.
-const ATX_HEADING_PATTERN =
-  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const isSpaceOrTab = (line: string, index: number) => line[index] === " " || line[index] === "\t";
+const isDigit = (line: string, index: number) => line[index]! >= "0" && line[index]! <= "9";
+
+// The text of an ATX heading, also inside a list item or blockquote. Scanned by hand: as one
+// pattern, the padding and the closing hashes claim the same spaces and a long line backtracks.
+function atxHeadingText(line: string): string | undefined {
+  if (/[\r\u2028\u2029]/.test(line)) return undefined;
+  let start = 0;
+  for (;;) {
+    let index = start;
+    while (isSpaceOrTab(line, index)) index += 1;
+    let markerEnd = index;
+    if (line[index] === ">") markerEnd = index + 1;
+    else if ("-*+".includes(line[index] ?? "_")) markerEnd = index + 1;
+    else {
+      while (markerEnd - index < 10 && isDigit(line, markerEnd)) markerEnd += 1;
+      const digits = markerEnd - index;
+      const delimited = line[markerEnd] === "." || line[markerEnd] === ")";
+      markerEnd = digits >= 1 && digits <= 9 && delimited ? markerEnd + 1 : index;
+    }
+    if (markerEnd === index || (line[index] !== ">" && !isSpaceOrTab(line, markerEnd))) {
+      start = index;
+      break;
+    }
+    start = markerEnd;
+  }
+  let hashesEnd = start;
+  while (line[hashesEnd] === "#") hashesEnd += 1;
+  const level = hashesEnd - start;
+  if (level < 1 || level > 6 || !isSpaceOrTab(line, hashesEnd)) return undefined;
+  let textStart = hashesEnd;
+  while (isSpaceOrTab(line, textStart)) textStart += 1;
+  let textEnd = line.length;
+  while (textEnd > textStart && isSpaceOrTab(line, textEnd - 1)) textEnd -= 1;
+  let closingStart = textEnd;
+  while (closingStart > textStart && line[closingStart - 1] === "#") closingStart -= 1;
+  if (closingStart < textEnd && closingStart > textStart && isSpaceOrTab(line, closingStart - 1)) {
+    textEnd = closingStart - 1;
+    while (textEnd > textStart && isSpaceOrTab(line, textEnd - 1)) textEnd -= 1;
+  }
+  return textStart < textEnd ? line.slice(textStart, textEnd) : undefined;
+}
 // Setext headings may span a paragraph and containers, so leave their parsing to the renderer.
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
@@ -30,16 +76,22 @@ const SETEXT_UNDERLINE_PATTERN =
 const HTML_ID_PATTERN =
   /<[a-z][a-z0-9-]*[\t\n\f\r /](?:"[^"]*"|'[^']*'|[^<>"'])*(?<=[\t\n\f\r "'/])id[\t\n\f\r ]*=/i;
 const HTML_ID_ATTR = /(?:^|[\t\f\r "'/>])id[\t\n\f\r ]*=/i;
+// Quote markers can sit between the lines of a tag.
+const BARE_ANCHOR_PATTERN = /<a[\s>]*\/?>/i;
+const HTML_ID_LINE_END = /(?:^|[\t\f\r "'/>])id[\t\f\r ]*$/i;
+const HTML_EQUALS_LINE_START = /^(?:[ \t]*>)*[\t\f\r ]*=/;
 const QUOTE_MARKERS_PATTERN = /^(?:[ \t]*>)+/gm;
+
+type EarlierAnchor = "bare" | "attributed" | null;
 
 // The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
 interface StreamBlockCheckpoint {
   readonly prefix: string;
   readonly finishedBlocks: ReadonlyArray<string>;
   readonly headingKeys: ReadonlySet<string>;
-  readonly hadFormattedHeading: boolean;
   readonly mayHaveHtml: boolean;
   readonly mayHaveHtmlId: boolean;
+  readonly earlierAnchor: EarlierAnchor;
 }
 
 const MAX_CACHED_STREAMS = 8;
@@ -74,7 +126,7 @@ function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint
 }
 
 // An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
-function stripCodeSpans(line: string): string {
+function stripCodeSpans(line: string, onSpan?: (span: string) => void): string {
   const runEndByLength = new Map<number, number>();
   const spanEndByOpen = new Map<number, number>();
   for (const { 0: ticks, index } of Array.from(line.matchAll(/`+/g)).reverse()) {
@@ -90,6 +142,7 @@ function stripCodeSpans(line: string): string {
   for (const [open, spanEnd] of Array.from(spanEndByOpen).reverse()) {
     if (open < from) continue;
     kept += line.slice(from, open);
+    onSpan?.(line.slice(open, spanEnd));
     from = spanEnd;
   }
   return kept + line.slice(from);
@@ -123,28 +176,45 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   let headingKeys: Set<string> | null = null;
-  let hadFormattedHeading = base?.hadFormattedHeading ?? false;
   let checkpointStart = 0;
-  let checkpointHadFormattedHeading = hadFormattedHeading;
   // Whether a "<" sits outside code fences, where it may be raw HTML.
   let mayHaveHtml = base?.mayHaveHtml ?? false;
   let checkpointMayHaveHtml = mayHaveHtml;
   let mayHaveHtmlId = base?.mayHaveHtmlId ?? false;
   let checkpointMayHaveHtmlId = mayHaveHtmlId;
+  let earlierAnchor: EarlierAnchor = base?.earlierAnchor ?? null;
+  let checkpointEarlierAnchor = earlierAnchor;
   const keysSinceCheckpoint: Array<string> = [];
 
   const getClonedHeadingKeys = (): Set<string> | null => headingKeys;
+  // A line's own code spans are stripped too: a stray backtick can pair up with another list item.
+  const outsideCode = (value: string) =>
+    [value, ...value.split("\n")].map((part) => stripCodeSpans(part)).join("\n");
   const hasHtmlId = (value: string) =>
-    HTML_ID_PATTERN.test(stripCodeSpans(value).replace(QUOTE_MARKERS_PATTERN, ""));
+    HTML_ID_PATTERN.test(outsideCode(value).replace(QUOTE_MARKERS_PATTERN, ""));
+  // wordsHast shows a bare `<a>` as text unless a later `</a>` closes it, also in another block.
+  // An anchor with attributes left open in an earlier block changes which one that is.
+  const closesAcrossBlocks = (prose: string) => {
+    const isBare = BARE_ANCHOR_PATTERN.test(prose);
+    if (/<\/a/i.test(prose) && (earlierAnchor === "bare" || (earlierAnchor && isBare))) return true;
+    if (isBare) earlierAnchor = "bare";
+    else if (/<a[\s/]/i.test(prose)) earlierAnchor ??= "attributed";
+    return false;
+  };
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
-    const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
-    if (remainingSyntax !== headingText) hadFormattedHeading = true;
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
-    const key = githubHeadingSlug(headingText);
-    if (!key) return false;
+    // Code is literal text, and the slug drops backticks and stars, so neither changes it. Only
+    // the padding a code span loses would.
+    let hasPaddedCode = false;
+    const prose = stripCodeSpans(headingText, (span) => {
+      hasPaddedCode ||= /^`+\s|\s`+$/.test(span);
+    });
+    if (hasPaddedCode || /[_~[\]<&\\!$]|:(?!\s|$)/.test(prose)) return true;
+    const slug = githubHeadingSlug(headingText);
+    if (!slug) return false;
+    // Markup next to a capital sigma decides which lowercase form it gets.
+    const key = slug.replaceAll("ς", "σ");
     if (headingKeys !== null ? headingKeys.has(key) : base?.headingKeys.has(key) === true) {
       return true;
     }
@@ -157,14 +227,16 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   };
   const headingNeedsWholeDocument = (line: string, mayUnderline = true) =>
     (mayUnderline && SETEXT_UNDERLINE_PATTERN.test(line)) ||
-    needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
+    needsWholeHeading(atxHeadingText(line));
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
   // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
   let paragraphStart = 0;
   let paragraphHasHtml = false;
   let paragraphHasTag = false;
+  let paragraphHasAnchor = false;
   let paragraphHasId = false;
+  let paragraphEndsWithId = false;
   let inCode = false;
   let previousLine = "";
   for (const line of source.split("\n")) {
@@ -188,7 +260,12 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         (fenceIndent >= 2 && (list === "fence" || (list === "item" && closer && !opener)))
       ) {
         const rest = source.slice(lineStart);
-        if (HTML_BLOCK_PATTERN.test(rest) || UNCLOSED_HTML_PATTERN.test(rest)) return null;
+        if (
+          HTML_BLOCK_PATTERN.test(rest) ||
+          UNCLOSED_HTML_PATTERN.test(rest) ||
+          closesAcrossBlocks(rest)
+        )
+          return null;
         mayHaveHtml ||= rest.includes("<");
         mayHaveHtmlId ||= HTML_ID_PATTERN.test(rest.replace(QUOTE_MARKERS_PATTERN, ""));
         for (const restLine of rest.split("\n")) {
@@ -218,9 +295,9 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         blockStart = lineStart;
         checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
-        checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
         checkpointMayHaveHtmlId = mayHaveHtmlId;
+        checkpointEarlierAnchor = earlierAnchor;
       }
       // A trailing dash below a dash item starts its sibling. Keep the whole document for
       // possible raw HTML, whose ids can change the slugs of earlier headings.
@@ -256,24 +333,38 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       if (HTML_BLOCK_PATTERN.test(line)) return null;
       mayHaveHtml = true;
       paragraphHasTag ||= !inCode && /<[a-z]/i.test(line);
+      paragraphHasAnchor ||=
+        !inCode && (earlierAnchor ? /<\/?a(?![\w:-])/i : /<a(?![\w:-])/i).test(line);
     }
-    if (!inCode && paragraphHasTag && HTML_ID_ATTR.test(line)) paragraphHasId = true;
+    if (!inCode && paragraphHasTag) {
+      paragraphHasId ||=
+        HTML_ID_ATTR.test(line) || (paragraphEndsWithId && HTML_EQUALS_LINE_START.test(line));
+      paragraphEndsWithId = HTML_ID_LINE_END.test(line);
+    }
     if (!afterContentLine || inCode) {
       if (
         paragraphHasHtml &&
         UNCLOSED_HTML_PATTERN.test(stripCodeSpans(source.slice(paragraphStart, lineStart)))
       )
         return null;
+      if (
+        paragraphHasAnchor &&
+        closesAcrossBlocks(outsideCode(source.slice(paragraphStart, lineStart)))
+      )
+        return null;
       mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart, lineStart));
-      paragraphHasHtml = paragraphHasTag = paragraphHasId = false;
+      paragraphHasHtml = paragraphHasTag = paragraphHasId = paragraphEndsWithId = false;
+      paragraphHasAnchor = false;
       paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
     previousLine = line;
   }
+  if (paragraphHasAnchor && closesAcrossBlocks(outsideCode(source.slice(paragraphStart)))) {
+    return null;
+  }
   mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart));
-  // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
-  if (hadFormattedHeading && mayHaveHtml) return null;
+  // Raw HTML can supply its own ids, which renumber the slugs the headings were given.
   if (mayHaveHtmlId && (getClonedHeadingKeys()?.size ?? base?.headingKeys.size)) return null;
   const tail = blockStart === 0 ? source : source.slice(blockStart);
 
@@ -289,9 +380,9 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       prefix: text.slice(0, newBlockStart),
       finishedBlocks,
       headingKeys: clonedHeadingKeys ?? base?.headingKeys ?? EMPTY_HEADING_KEYS,
-      hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: checkpointMayHaveHtml,
       mayHaveHtmlId: checkpointMayHaveHtmlId,
+      earlierAnchor: checkpointEarlierAnchor,
     };
     return {
       blocks: { finished: finishedBlocks, finishedLength: newBlockStart, tail },
@@ -360,4 +451,62 @@ export function splitMarkdownStreamBlocks(text: string): MarkdownStreamBlocks | 
 export function splitMarkdownBlocks(text: string): string[] | null {
   const split = splitMarkdownStreamBlocks(text);
   return split === null ? null : [...split.finished, split.tail];
+}
+
+const MAX_FOLDED_STREAMS = 8;
+
+interface FoldedBlocks<Block, Finished> {
+  readonly sources: ReadonlyArray<string>;
+  /** Null when a block has to be prepared with the rest of the text. */
+  readonly blocks: ReadonlyArray<Block> | null;
+  readonly finished: Finished | null;
+}
+
+/**
+ * Prepares a growing reply block by block. `block` runs once for each finished block and `join`
+ * once for each set of them, so an update that only appends costs what the caller does with
+ * `tail`. Returns null when the text has to be prepared whole: it uses syntax that spans blocks,
+ * or `block` or `join` returned null because what they prepare does.
+ */
+export function createMarkdownBlockFold<Block extends object, Finished extends object>(
+  block: (source: string) => Block | null,
+  join: (blocks: ReadonlyArray<Block>) => Finished | null,
+): (markdown: string) => { readonly finished: Finished; readonly tail: string } | null {
+  // Least recently used first.
+  const streams: Array<FoldedBlocks<Block, Finished>> = [];
+  return (markdown) => {
+    const split = splitMarkdownStreamBlocks(markdown);
+    if (split === null) return null;
+    const sources = split.finished;
+    let index = streams.findIndex((stream) => stream.sources === sources);
+    if (index === -1) {
+      // The longest stream these blocks extend already holds its blocks.
+      streams.forEach((stream, at) => {
+        const known = stream.sources;
+        if (
+          known.length <= sources.length &&
+          known.length > (streams[index]?.sources.length ?? -1) &&
+          known.every((source, position) => source === sources[position])
+        ) {
+          index = at;
+        }
+      });
+    }
+    let stream = index === -1 ? undefined : streams.splice(index, 1)[0]!;
+    if (stream?.sources !== sources) {
+      let blocks: Array<Block> | null = null;
+      if (stream === undefined || stream.blocks !== null) {
+        blocks = stream?.blocks?.slice() ?? [];
+        for (let position = blocks.length; blocks && position < sources.length; position += 1) {
+          const prepared = block(sources[position]!);
+          if (prepared === null) blocks = null;
+          else blocks.push(prepared);
+        }
+      }
+      stream = { sources, blocks, finished: blocks && join(blocks) };
+      if (streams.length >= MAX_FOLDED_STREAMS) streams.shift();
+    }
+    streams.push(stream);
+    return stream.finished && { finished: stream.finished, tail: split.tail };
+  };
 }

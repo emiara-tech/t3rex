@@ -1,0 +1,8 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# Let the installed WebKitGTK host create its sandbox on Ubuntu 24.04.
+profile t3rex-experimental /usr/lib/t3rex-experimental/app flags=(unconfined) {
+  userns,
+  include if exists <local/t3rex-experimental>
+}

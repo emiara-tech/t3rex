@@ -1,25 +1,39 @@
 {
   "name": "t3rex",
-  "version": "0.2.0",
+  "version": "0.3.0-alpha.1",
   "private": true,
+  "packageManager": "pnpm@12.24.0",
   "type": "module",
-  "description": "Native macOS sessions with terminal and T3 agent panes",
+  "description": "Experimental Expo Exact terminal and T3 workspace for macOS and Linux",
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node integration/build.mjs",
+    "build": "bash scripts/build.sh",
+    "icon": "node scripts/icon.mjs",
+    "package": "bash scripts/package.sh",
+    "package:arch": "bash scripts/arch.sh",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:integration": "node --test test/server.integration.ts",
-    "test:native": "node test/native/trial.ts"
+    "test:service": "node --test --test-concurrency=1 test/service.integration.ts test/drivers.integration.ts",
+    "test:desktop": "bash scripts/test-desktop.sh",
+    "test:package": "bash scripts/test-desktop.sh package",
+    "test:wayland": "bash test/host/wayland.sh",
+    "test:remote": "node --test test/remote.integration.ts",
+    "assets": "node scripts/assets.mjs"
   },
   "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/addon-unicode-graphemes": "0.4.0",
+    "@xterm/xterm": "6.0.0",
     "dompurify": "^3.5.2",
     "highlight.js": "^11.13.0",
     "ws": "^8.23.4"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",

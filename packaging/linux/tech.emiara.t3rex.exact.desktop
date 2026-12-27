@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=T3Rex Experimental
+Comment=Work in terminals and agent conversations side by side
+Exec=t3rex-experimental %f
+TryExec=t3rex-experimental
+Icon=tech.emiara.t3rex.exact
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=Terminal;Shell;Agents;T3;Workspace;
+StartupWMClass=tech.emiara.t3rex.exact

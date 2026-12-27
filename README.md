@@ -1,55 +1,126 @@
-# T3Rex
+# T3Rex · Expo Exact
 
-A macOS prototype for working with shells and graphical agents in the same session. Each tab can contain one terminal, one agent, or any arrangement of both. T3 Code runs the agents and keeps their threads. The host, session switcher, tab strip and pane layout are native AppKit.
+**Experimental desktop software for Apple silicon and x86-64 Linux.** Unofficial and independent of Expo, T3 Tools and Rex. The [v0.2 Mac prototype](https://github.com/emiara-tech/t3rex/tree/957d64cc3f84f752ef6ce2c4a4fe0b9ca442bdc5) stays available separately.
 
-## Try it
+Put a shell and a graphical agent in the same split tree. Move either one into a tab or another split while it runs. T3Rex owns the layout, terminals and unsent drafts. Your local T3 Code server owns the conversations, providers and permission decisions. Rex is optional.
 
-Keep T3 Code and its local server running. Open T3Rex and press ⌘O to select a project. From Rex, use Ctrl+B then G with the optional action in `integration/rex.lua`. That opens the project in the separate T3Rex app with an agent tab selected.
+![T3Rex on Linux showing a terminal with a Git diff and a T3 conversation reviewing the same change](docs/Workspace.png)
 
-In a **T3Rex shell**, try the following.
+*The packaged Linux app reviewing a sample checkout. A local fixture supplied the reply through T3 Code.*
 
-```sh
-git status --short | agent --split "What should I review first?"
-git diff --stat | agent --here
-```
+## From a shell to a conversation
 
-The first command opens an agent beside the shell. The second adds more context to the unsent draft in the same tab. Inspect the prompt, provider, permissions and checkout before sending. `agent` opens its own tab. `--below` splits vertically. `--here` uses the sole neighboring agent in this tab or creates a new split when there is no unambiguous destination. The helper accepts up to 64 KiB of piped text. Only pipe output you intend to share.
-
-Select text in the terminal and press ⇧⌘A to put it into a draft. Hold Shift while dragging if the application in the terminal captures mouse events. In an agent, click **Shell** to get a terminal in that thread's checkout. Use **History** to resume a thread without losing your current draft.
-
-| Action | Mac | Ctrl+B, then |
-| --- | --- | --- |
-| Terminal tab | ⌘T | E |
-| Agent tab | ⇧⌘T | T |
-| Split with an agent | Pane menu | A |
-| Terminal right or below | ⌘D or ⇧⌘D | Shift+minus or minus |
-| Directional focus | ⌘[ or ⌘] cycles panes | H J K L |
-| Resize | Drag the divider | Shift+H J K L |
-| Zoom or restore | ⌘Return | Z |
-| Lift a pane into a tab | ⇧⌘M | M |
-| Open session | ⌘O | Ctrl+C |
-| Switch session | ⌘S | W |
-
-The Pane menu also swaps sides and moves a pane into the previous tab. ⌘1 through ⌘9 select tabs. Ctrl+B then R enters repeat mode. Escape exits. Close a pane with ⌘W. Closing the Mac window hides it. Quit with ⌘Q.
-
-## Build
-
-Use macOS 14 or later with Xcode, Swift 6.2+, Node 22.18+ in a Homebrew prefix and T3's installed CLI. Install tmux for process persistence. The prototype starts it under its own socket and config. If tmux is absent, terminal processes end on quit.
+Open a project folder and run this in the **T3Rex terminal**.
 
 ```sh
-npm ci
-integration/package.sh
-ditto dist/T3Rex.app "$HOME/Applications/T3Rex.app"
-open -a "$HOME/Applications/T3Rex.app" "$PWD"
+git diff | agent --split "Review these changes"
+git status --short | agent --here
 ```
 
-To add the optional launcher, append `integration/rex.lua` once to `~/.config/rex/init.lua` after checking for key conflicts. Validate and reload with `rex config check` and `rex config reload`. To remove the launcher, delete only the marked agent sessions block and reload.
+A draft opens beside your shell. The second command appends to the only agent in the tab if its checkout matches. Otherwise it opens a new split. Review the text, folder, model and permissions before pressing **Send**. Piping never submits a message. Use `--below` for a vertical split or `--tab` for a new tab. A draft can hold up to 512 KiB of UTF-8 text.
 
-## Prototype boundaries
+Select terminal text and press **Ctrl+B**, then **A**, to add the selection to a draft. In a conversation, **Shell** opens a terminal in the thread's checkout. **History** resumes another conversation without replacing the current draft.
 
-- The frontend implements local sessions. It does not attach to a live Rex PTY or load Rex code. Remote hosts, full Lua compatibility and floating layers are outside this prototype.
-- The new agent uses the current T3 project or known worktree, even if desktop settings normally create a fresh worktree. A new project requires explicit registration. T3 controls model availability and agent permissions. Check the visible runtime mode before submitting.
-- Session metadata, including tab titles, paths, and thread IDs, is kept in `~/Library/Application Support/T3Rex`. Unsent drafts live in memory after the local handoff file is consumed. Quit discards drafts after confirmation. T3 owns sent messages. A detached terminal can survive app quit, but not a machine restart.
-- A project link reveals a local file in Finder. Markdown images inside the checkout are supported for PNG, JPEG, GIF and WebP up to 8 MiB. External pictures are links. Full desktop media previews, Mermaid, attachments and private provider forms still require T3 Code.
+In **History**, search by title or model, use the arrow keys to choose a row and press Return. Pinned conversations come first. Results include active and completed conversations in the same checkout. Use **Previous** and **Next** to page through them. Archived conversations stay in T3 Code.
 
-See [architecture and upstream notes](docs/Architecture.md) and [trial results](docs/Trial.md). This is an unofficial prototype. Original code is MIT licensed. Third-party licenses are preserved separately.
+Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry integration. T3Rex reads available models and options from that server. An agent pane can connect to a running local server or start one with your confirmation. A new project needs explicit registration. An ordinary shell works without T3.
+
+Choose **T3 projects** on the welcome screen or press **Ctrl+B**, then **D**, to search registered projects and their active worktrees by name or path. **Resume** returns to an existing session. **Open** starts a fresh agent draft in the selected folder. Browsing from a shell-only workspace requests temporary read access to the running server.
+
+Use **Options** to refresh the model list in the current checkout. The permission picker shows the modes supported by the selected provider. Review permission requests in the conversation. Project-wide approval rules and private requests require the original T3 Code client.
+
+During a turn, **Return** queues the next message. **Steer** sends the draft to the running turn. **Delegate** gives the draft to a child agent in the same checkout. Open the child's status button to follow its conversation. The parent stays open.
+
+Expand an activity row to see its input and output. **View details** requests the saved result from T3 when the preview is incomplete. Use **Wrap lines** to inspect long lines. Results over a million characters show their beginning and end. The viewer marks any omission and copies only the displayed text.
+
+Edit or cancel your queued messages in the pane. **Send now** asks T3 to steer with that queued message and can interrupt active work. **Stop** also stops delegated work. Use **Start** to release a paused message after the turn ends. **Changes** opens the conversation's checkpoint diff. **Fork** opens a new thread with the original history and a fresh composer.
+
+## Try a package
+
+Use the artifacts from a successful [Desktop branch run](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml?query=branch%3Aexpo-exact) or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
+
+- **Ubuntu 24.04 amd64** · In the directory with the checksums and packages, run `sha256sum -c SHA256SUMS` and install the matching `.deb` with `sudo apt install ./T3Rex-*-ubuntu-24.04-amd64.deb`. Open T3Rex Experimental from the menu or run `t3rex-experimental "$PWD"`. The package supplies an AppArmor profile for the installed WebKit host. The sandbox stays enabled.
+- **Arch Linux and Omarchy x86-64** · In the Arch package directory, run `sha256sum -c SHA256SUMS` and install the verified package with `sudo pacman -U ./t3rex-experimental-*.pkg.tar.zst`. Pacman resolves the GTK and WebKitGTK dependencies. The launcher and SSH helper are on PATH.
+- **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental "$PWD"`. Keep the directory together. This needs compatible glibc, GTK 4, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.
+- **Apple silicon** · For a local build, run `shasum -a 256 -c SHA256SUMS` in `dist/packages` and open the unzipped application. The experimental app is ad hoc signed. Downloaded archives lack Developer ID signing and notarization, so Gatekeeper can block them. Build locally to try it.
+
+## Build from source
+
+Use Git, Rust via rustup (the checkout pins the toolchain), Node 24 LTS or 26, pnpm, and rsync. Keep the project-local `.research` directory while building. Exact's native builds use its source tree. The first build compiles several hundred crates.
+
+- **macOS 14+ on Apple silicon** needs Xcode with its macOS SDK selected. The development build uses a [temporary Swift compatibility fix](upstream/README.md#swift-development-host). The app is ad hoc signed.
+- **Linux x86-64** needs GTK 4.14 or newer, WebKitGTK 6.0 and a C toolchain. On Ubuntu 24.04 use `build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev rsync`. Use `xdg-utils` to open links and folders.
+- **Agent panes** need a compatible T3 CLI. Set `T3REX_CLI` to its absolute path when needed. Development builds also need Node on PATH. The reference integration uses T3 0.1.18 and orchestration protocol 2.
+
+```sh
+pnpm install --frozen-lockfile
+scripts/setup-exact.sh
+pnpm build
+```
+
+Launch the result for your platform. Omit `T3REX_OPEN` to restore the last workspace.
+
+```sh
+# Linux
+T3REX_OPEN="$PWD" dist/T3RexExperimental/app
+
+# macOS
+T3REX_OPEN="$PWD" dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
+```
+
+Run `pnpm run package` to rebuild in release mode and write archives and SHA-256 checksums to `dist/packages`. The Ubuntu package also requires `dpkg-deb` and `xz-utils`. The intermediate host built by Exact alone omits the workspace service and assets. Distribute only the assembled packages.
+
+On x86-64 Linux, `pnpm run package:arch` converts the verified portable archive into a pacman package in `dist/packages/arch`. It requires Docker for the pinned Arch builder. To use a release from another build machine, pass the directory containing its tarball and checksums as the last argument. Build from a matching checkout and a trusted archive.
+
+## Working in a session
+
+Drag a divider to resize. Double-click it to balance the split. Drag a pane's title to another pane's edge to move it, or to the center to swap. The pane menu and **Commands** expose the same operations.
+
+Use **Ctrl** on Linux or **⌘** on macOS with **+**, **−** or **0** to increase, decrease or reset text size. The workspace remembers this setting for terminals and conversations. Undo and redo apply to the field you are editing. Returning to a different draft leaves its edits intact.
+
+A ring on a tab indicates active work. A filled dot marks a reply that finished while hidden. Approval requests and questions have a text badge. Click the request count or press **Ctrl+B**, then **I**, to visit the next request across open sessions. This moves focus without choosing an answer.
+
+In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Linux or **⌘C**, **⌘V** and **⌘F** on macOS to copy, paste and search the scrollback. T3Rex previews pastes containing control characters or line breaks. If your shell supports bracketed paste, it may still wait for Return after you confirm. Output from a command cannot change the clipboard through OSC 52.
+
+| Action | After Ctrl+B |
+| --- | --- |
+| Shell or agent tab | E or T |
+| Agent split or selected text to draft | A |
+| Shell right or below | Shift+minus or minus |
+| Focus left, down, up, right | H, J, K, L |
+| Resize | Shift with H, J, K, L |
+| Zoom and restore | Z |
+| Swap sides or rotate | S or O |
+| Lift to a tab or join the previous tab | M or G |
+| Previous or next tab | B or N |
+| Next agent request | I |
+| T3 projects and worktrees | D |
+| Close or reopen pane | X or U |
+| Sessions, command palette or help | W, P or ? |
+| Repeat until Escape | R |
+| Send Ctrl+B to the shell | Ctrl+B |
+
+**Closing a pane keeps it recoverable.** Shells continue running after closing the window or a pane. Use **Closed panes** to reopen one or explicitly end a shell. A restart of the machine ends running processes. Drafts and workspace metadata are private local files, stored in plaintext. Use `T3REX_HOME` with an absolute, private directory to isolate experiments.
+
+## Work over SSH
+
+Install the same T3Rex build on the remote host. Its noninteractive SSH shell must find `t3rex-core` on PATH. The Debian package includes that command. For a portable build, keep the bundle together and put its `bin` directory on the remote PATH, or add a symlink to its `t3rex-core` executable. On macOS the helper is in `Contents/Helpers`. Set up T3 and the provider tools on that host.
+
+Use a trusted OpenSSH alias with a verified host key and noninteractive authentication. Launch the client with the remote folder's absolute path, or omit the folder to restore the last session.
+
+```sh
+# Linux
+t3rex-experimental --ssh devbox /work/project
+
+# macOS
+T3REX_SSH=devbox T3REX_OPEN=/work/project \
+  dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
+```
+
+The **SSH** badge identifies the host. The whole window belongs to it, including shells, agent conversations, files, drafts and workspace state. **Open** takes a remote path. Links can be copied to the local clipboard. If the connection drops, choose **Reconnect**. A single writer owns a profile, so close a connected window before opening that same profile elsewhere. Remote processes can survive a disconnect if the host keeps user processes running after logout.
+
+## Verify and contribute
+
+Run the [test guide](docs/Trial.md) before relying on a checkout. See the [architecture and update procedure](docs/Architecture.md), [platform results and limitations](docs/Progress.md), [upstream pins](upstream/versions.env) and [Exact reproductions and contribution log](upstream/README.md).
+
+Original code is [MIT licensed](LICENSE). Third-party notices include [Exact](docs/Exact-LICENSE.txt), [T3 Code](docs/T3-LICENSE.txt), and the [Words license](vendor/words/LICENSE.md) and [notices](vendor/words/NOTICE.md).

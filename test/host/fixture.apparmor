@@ -1,0 +1,8 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# In a disposable test runner only. WebKitGTK uses a user namespace
+# to sandbox each page. The installed application has a different path.
+profile t3rex-test /tmp/t3rex-test-*/T3RexExperimental/app flags=(unconfined) {
+  userns,
+}

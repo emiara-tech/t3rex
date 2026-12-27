@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
 
 const exec = promisify(execFile)
+// See upstream/versions.env. Upgrade both the stream and history endpoint together.
+export const ORCHESTRATION_PROTOCOL = '2'
 export interface LocalOptions {
   home: string
   cli: string
@@ -37,7 +39,7 @@ export function cliEnvironment(home: string) {
 
 export class ServerMissing extends Error {
   constructor() {
-    super('No local T3 Code server is running.')
+    super('No T3 Code server is running.')
   }
 }
 
@@ -203,6 +205,8 @@ function rpcError(cause: Failure | undefined, fallback: string) {
   )
 }
 
+export class RequestTimeout extends Error {}
+
 // Effect RPC v2, as used by T3's /ws route. Request ids are per connection.
 // Reconnection re-subscribes to snapshots, never replays an outstanding write.
 export class Connection implements Rpc {
@@ -223,13 +227,16 @@ export class Connection implements Rpc {
     this.#options = options
     this.#session = session
     this.server = server
-    this.#socket = new WebSocket(server.origin.replace(/^http:/, 'ws:') + '/ws?orchestrationProtocol=2', {
-      headers: { authorization: 'Bearer ' + session.token, 'user-agent': 't3rex/0.1' },
-      handshakeTimeout: 9000,
-      followRedirects: false,
-      perMessageDeflate: false,
-      maxPayload: 100 * 1024 * 1024,
-    })
+    this.#socket = new WebSocket(
+      server.origin.replace(/^http:/, 'ws:') + '/ws?orchestrationProtocol=' + ORCHESTRATION_PROTOCOL,
+      {
+        headers: { authorization: 'Bearer ' + session.token, 'user-agent': 't3rex/0.3' },
+        handshakeTimeout: 9000,
+        followRedirects: false,
+        perMessageDeflate: false,
+        maxPayload: 100 * 1024 * 1024,
+      },
+    )
   }
 
   static async connect(options: LocalOptions): Promise<Connection> {
@@ -323,7 +330,7 @@ export class Connection implements Rpc {
     this.#requests.set(id, pending)
     pending.timer = setTimeout(() => {
       cancel()
-      pending.reject(new Error(tag + ' timed out. Check the thread before retrying.'))
+      pending.reject(new RequestTimeout(tag + ' timed out. Check the thread before retrying.'))
     }, 45000)
     return cancel
   }
@@ -334,7 +341,12 @@ export class Connection implements Rpc {
     })
   }
 
-  subscribe<T>(method: string, payload: object, item: (value: T) => void, error: (error: Error) => void) {
+  subscribe<T>(
+    method: string,
+    payload: object,
+    item: (value: T) => void,
+    error: (error: Error) => void,
+  ) {
     return this.#request(method, payload, { item: (value) => item(value as T), reject: error })
   }
 
@@ -345,7 +357,10 @@ export class Connection implements Rpc {
     )
     url.searchParams.set('cursor', cursor)
     const response = await fetch(url, {
-      headers: { authorization: 'Bearer ' + this.#session.token, 'x-t3-orchestration-protocol': '2' },
+      headers: {
+        authorization: 'Bearer ' + this.#session.token,
+        'x-t3-orchestration-protocol': ORCHESTRATION_PROTOCOL,
+      },
       redirect: 'error',
       signal: AbortSignal.any([this.#abort.signal, AbortSignal.timeout(30000)]),
     })

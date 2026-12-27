@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.example.widgetreader", "name": "Widget reader" },
+  "packages": ["local/field"]
+}

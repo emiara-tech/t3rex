@@ -12,8 +12,8 @@ export async function until(label: string, check: () => boolean | Promise<boolea
   throw new Error('Timed out waiting for ' + label)
 }
 
-export async function isolated() {
-  const server = await fixture()
+export async function isolated(withDrivers = false) {
+  const server = await fixture(withDrivers)
   let connection: Connection | undefined
   let client: T3 | undefined
   const close = async () => {
@@ -28,11 +28,20 @@ export async function isolated() {
     client = t3
     await t3.start()
     const project = t3.directory.findProject(server.cwd) ?? (await t3.addProject(server.cwd))
-    await until('the local fixture provider', async () => {
-      if (t3.directory.draft(project).modelSelection.instanceId === server.instanceId) return true
-      await t3.refreshConfig()
-      return false
-    })
+    await until(
+      'the local fixture provider',
+      async () => {
+        const choice = t3.directory.draft(project).modelSelection
+        if (
+          choice.instanceId === server.instanceId &&
+          t3.directory.model(choice)?.capabilities?.optionDescriptors?.some((o) => o.id === 'effort')
+        )
+          return true
+        await t3.refreshConfig()
+        return false
+      },
+      30000,
+    )
     const draft = t3.directory.draft(project)
     if (draft.modelSelection.instanceId !== server.instanceId)
       throw new Error('Refusing to use a real provider.')

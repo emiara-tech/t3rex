@@ -30,10 +30,19 @@ export interface Project {
 export interface ModelOption {
   id: string
   label: string
+  description?: string
   type: 'boolean' | 'select'
   currentValue?: boolean | string
   role?: 'reasoning' | 'mode'
   options?: { id: string; label: string; description?: string; isDefault?: boolean }[]
+}
+export type WorkspaceSnapshot = {
+  cwd: string
+  fallbackCwd?: string
+  checkedAt: string
+  modelsPending?: boolean
+  models?: Model[]
+  optionDescriptors?: ModelOption[]
 }
 export interface Model {
   slug: string
@@ -44,6 +53,7 @@ export interface Model {
   capabilities?: { optionDescriptors?: ModelOption[] } | null
 }
 export interface Provider {
+  driver?: string
   instanceId: string
   displayName?: string
   enabled: boolean
@@ -54,6 +64,7 @@ export interface Provider {
   auth?: { status: string }
   message?: string
   models: Model[]
+  workspaceSnapshots?: WorkspaceSnapshot[]
   supportedRuntimeModes?: Runtime[]
   showInteractionModeToggle?: boolean
 }
@@ -170,6 +181,9 @@ export interface Item {
   input?: unknown
   output?: unknown
   outputOmitted?: boolean
+  textOmitted?: boolean
+  outputExpired?: boolean
+  results?: unknown[]
   exitCode?: number
   description?: string
   toolName?: string | null
@@ -190,6 +204,7 @@ export interface Item {
   result?: string | null
   requestId?: string
   requestKind?: string
+  fullAccessOverride?: 'ask_rule' | 'provider_check'
   questions?: Question[]
   options?: ApprovalOption[]
   pushHooks?: { branch: string; files: string[]; commands: { name: string; command: string }[] }
@@ -203,6 +218,11 @@ export interface Run {
   modelSelection: Selection
   ordinal: number
   userMessageId: string
+  queuePosition?: number | null
+  queueHeld?: boolean
+  steerWhenReadyRunId?: string
+  freshContext?: boolean
+  outputSchema?: unknown
   startedAt?: string | null
   completedAt?: string | null
   failure?: { message?: string }
@@ -212,6 +232,7 @@ export interface Task {
   runId: string | null
   title: string | null
   status: string
+  parked?: boolean
   providerInstanceId: string
   childThreadId: string | null
   prompt: string
@@ -233,6 +254,8 @@ export interface Message {
   text: string
   streaming: boolean
   role?: string
+  notification?: unknown
+  delegatedCompletion?: unknown
 }
 export interface Projection {
   messages?: Message[]
@@ -265,5 +288,10 @@ export type DetailEvent =
         | { type: 'message.updated'; payload: Message }
     }
   | { kind: 'synchronized' }
-export type Page = { items: Row[]; nextCursor: string | null; hasMoreHistory: boolean; subagents?: Task[] }
+export type Page = {
+  items: Row[]
+  nextCursor: string | null
+  hasMoreHistory: boolean
+  subagents?: Task[]
+}
 export type Diff = { diff: string; repositories?: { name: string; diff: string }[] }

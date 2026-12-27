@@ -1,10 +1,13 @@
 node_modules/
-/dist/
+dist/
 .research/
 .tmp/
+.exact/
+.exact3/
+target/
 .DS_Store
 *.log
 coverage/
-
 .build/
 .swiftpm/
+*.dSYM/

@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+usage='Usage: t3rex-experimental [--ssh host] [folder]'
+case ${1:-} in
+  --help|-h) echo "$usage"; exit 0 ;;
+  --ssh)
+    if [ -z "${2:-}" ]; then echo "$usage" >&2; exit 2; fi
+    export T3REX_SSH="$2"
+    shift 2 ;;
+esac
+if [ "$#" -gt 1 ]; then
+  echo "$usage" >&2
+  exit 2
+fi
+if [ "$#" -eq 1 ]; then
+  if [ -n "${T3REX_SSH:-}" ]; then
+    T3REX_OPEN="$1"
+  elif [ ! -d "$1" ]; then
+    echo 'Choose an existing project folder.' >&2
+    exit 2
+  else
+    T3REX_OPEN=$(realpath -e -- "$1")
+  fi
+  export T3REX_OPEN
+fi
+root=$(dirname "$(readlink -f -- "$0")")
+exec "$root/app"

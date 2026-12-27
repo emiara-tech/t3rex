@@ -1,0 +1,6 @@
+module:
+  view studio-view:
+    event session(value: string)
+    event status(value: string)
+    event mode(value: string)
+    command invoke(name: string) once

@@ -1,16 +1,20 @@
-@import 'code.css';
-:root {
+:host {
+  display: block;
+  position: relative;
+  height: 100%;
+  container-type: size;
   color-scheme: dark;
-  --bg: #161719;
-  --surface: #202225;
+  --bg: #16191f;
+  --surface: #20252e;
   --text: #eceef1;
-  --muted: #9a9ea8;
+  --muted: #a1abba;
   --line: #ffffff15;
   --mint: #8ee3c2;
   --gold: #efc28b;
   font:
-    14px/1.52 -apple-system,
+    var(--reading-size, 14px)/1.52 -apple-system,
     BlinkMacSystemFont,
+    system-ui,
     sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -21,11 +25,11 @@
 [hidden] {
   display: none !important;
 }
-body {
+.conversation {
   margin: 0;
   display: flex;
   flex-flow: column;
-  height: 100vh;
+  height: 100%;
   -webkit-font-smoothing: antialiased;
 }
 button,
@@ -101,6 +105,27 @@ header {
   text-overflow: ellipsis;
   direction: rtl;
 }
+#timeline {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+#latest {
+  position: absolute;
+  bottom: 6px;
+  right: 20px;
+  padding: 5px 12px;
+  border: 1px solid #ffffff29;
+  background: #282e38;
+  color: var(--text);
+  box-shadow: 0 3px 12px #0005;
+  border-radius: 18px;
+}
+#latest:hover {
+  background: #333b47;
+}
 main {
   flex: 1;
   overflow: auto;
@@ -117,7 +142,7 @@ footer,
 }
 #empty {
   max-width: 560px;
-  padding-top: clamp(26px, 13vh, 155px);
+  padding-top: clamp(26px, 10cqh, 155px);
 }
 .glyph {
   color: var(--mint);
@@ -179,17 +204,29 @@ h4 {
   font-size: 13px;
 }
 .thread span {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .thread small {
   font-size: 11px;
   color: var(--muted);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thread small.active {
+  color: var(--mint);
+}
+.thread small.pinned {
+  color: var(--gold);
 }
 #history {
+  display: flex;
+  flex-flow: column;
   position: absolute;
   inset: 42px 10px auto;
-  max-height: 65vh;
+  max-height: 65cqh;
   overflow: auto;
   background: #27292d;
   border: 1px solid #ffffff23;
@@ -202,6 +239,19 @@ h4 {
   display: block;
   width: 100%;
   padding: 9px 0 14px;
+}
+#matches {
+  overflow: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+#history-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  color: var(--muted);
 }
 #older {
   margin-bottom: 16px;
@@ -219,7 +269,7 @@ article {
   width: fit-content;
 }
 .answer {
-  font-size: 15px;
+  font-size: calc(var(--reading-size) + 1px);
   line-height: 1.59;
 }
 .answer > :first-child {
@@ -259,7 +309,7 @@ blockquote {
 code,
 pre {
   font:
-    13px/1.55 ui-monospace,
+    calc(var(--reading-size) - 1px)/1.55 ui-monospace,
     monospace;
 }
 code {
@@ -284,7 +334,7 @@ table {
   display: block;
   overflow: auto;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--reading-size);
   margin: 12px 0;
 }
 th,
@@ -298,7 +348,7 @@ th {
 }
 details {
   color: var(--muted);
-  font-size: 12px;
+  font-size: max(11px, calc(var(--reading-size) - 2px));
   padding: 3px 0;
 }
 summary {
@@ -309,6 +359,10 @@ summary {
 }
 details + article {
   margin-top: 17px;
+}
+.inspect {
+  margin-inline-start: 8px;
+  color: var(--mint);
 }
 #activity {
   color: var(--mint);
@@ -333,9 +387,9 @@ textarea {
   width: 100%;
   padding: 0 4px;
   margin-bottom: 8px;
-  font-size: 15px;
+  font-size: calc(var(--reading-size) + 1px);
   line-height: 1.45;
-  max-height: min(30vh, 260px);
+  max-height: min(30cqh, 260px);
 }
 .tools {
   flex-wrap: wrap;
@@ -352,7 +406,7 @@ select {
   background: #ffffff08;
 }
 #model {
-  max-width: min(240px, 42vw);
+  max-width: min(240px, 42cqw);
   font-weight: 530;
 }
 #runtime[data-access='full-access'],
@@ -384,12 +438,14 @@ select {
   color: var(--mint);
 }
 #notice,
+#delivery,
+#storage,
 #review,
 #queue,
 #tasks {
   font-size: 12px;
   overflow: auto;
-  max-height: 22vh;
+  max-height: 27cqh;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   border: 1px solid var(--line);
@@ -398,10 +454,14 @@ select {
   background: #202124;
   margin-bottom: 7px;
 }
-#notice {
+#notice,
+#delivery,
+#storage {
   color: var(--gold);
 }
 #review button,
+#delivery button,
+#storage button,
 #notice button {
   border: 1px solid #ffffff22;
   margin: 7px 5px 0 0;
@@ -410,16 +470,16 @@ select {
 #queue {
   padding: 5px 8px;
   color: var(--muted);
-  max-height: 10vh;
+  max-height: 15cqh;
 }
-@media (max-width: 520px) {
+@container (max-width: 520px) {
   #transcript,
   footer,
   #empty {
     padding-inline: 13px;
   }
   .answer {
-    font-size: 14px;
+    font-size: var(--reading-size);
   }
   #empty {
     padding-top: 32px;
@@ -434,7 +494,7 @@ select {
     font-size: 11px;
   }
 }
-@media (max-height: 470px) {
+@container (max-height: 470px) {
   #empty {
     padding-top: 12px;
   }
@@ -446,7 +506,7 @@ select {
     margin-top: 4px;
   }
   textarea {
-    max-height: 19vh;
+    max-height: 19cqh;
   }
   footer {
     padding-top: 0;
@@ -463,8 +523,34 @@ select {
 article > div + div {
   margin-top: 13px;
 }
-.user {
-  white-space: normal;
+.user p {
+  white-space: pre-wrap;
+}
+.user .patch {
+  min-width: min(260px, 60cqw);
+  max-width: 100%;
+  background: #181a1e;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0;
+}
+.patch summary {
+  color: #d4dce7;
+  line-height: 26px;
+  padding: 4px 9px;
+}
+.patch summary span {
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+.patch summary button {
+  float: right;
+  padding: 0 6px;
+}
+.patch pre {
+  margin: 0;
+  border: 0;
+  max-height: 35cqh;
 }
 .plain {
   white-space: pre-wrap;
@@ -515,4 +601,165 @@ article img {
   object-fit: contain;
   border-radius: 8px;
   cursor: pointer;
+}
+
+#model-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  max-height: 24cqh;
+  overflow: auto;
+}
+#model-options label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#review label {
+  display: flex;
+  gap: 7px;
+  padding: 4px;
+  align-items: baseline;
+  color: var(--text);
+}
+#review input[type='text'] {
+  display: block;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--text);
+}
+#review fieldset {
+  padding: 4px;
+  border: 0;
+  margin: 0 0 10px;
+}
+#review legend {
+  font-weight: 600;
+  color: var(--text);
+}
+#review .approve {
+  background: var(--mint);
+  color: #112820;
+}
+#review .detail {
+  font:
+    max(11px, calc(var(--reading-size) - 2px))/1.5 ui-monospace,
+    monospace;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+#queue > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+#queue .release {
+  color: var(--text);
+}
+#queue span {
+  min-width: min(8em, 100%);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  flex: 1;
+}
+select option,
+select optgroup {
+  background: #252932;
+  color: var(--text);
+}
+#stop,
+#send {
+  flex-shrink: 0;
+}
+#send {
+  margin-left: auto;
+}
+#status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.under button {
+  flex-shrink: 0;
+}
+footer {
+  max-height: 78%;
+  overflow: auto;
+  flex-shrink: 0;
+  scrollbar-width: thin;
+}
+.glyph {
+  border-radius: 12px;
+}
+#transcript {
+  user-select: text;
+  -webkit-user-select: text;
+}
+#activity {
+  font-size: 12px;
+  padding-block: 5px;
+}
+@container (max-width:365px) {
+  header {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  #location {
+    display: none;
+  }
+  #model {
+    max-width: 100%;
+  }
+  #stop {
+    padding-inline: 3px;
+  }
+  header button {
+    font-size: 11px;
+    padding-inline: 5px;
+  }
+  #keys {
+    display: none;
+  }
+}
+@container (max-height:260px) {
+  header,
+  .under {
+    display: none;
+  }
+  footer {
+    padding: 0 6px 3px;
+  }
+  #composer {
+    padding: 4px;
+    border-radius: 6px;
+  }
+  textarea {
+    margin-bottom: 1px;
+    font-size: calc(var(--reading-size) - 1px);
+  }
+  #review {
+    max-height: 35cqh;
+  }
+}
+.add {
+  color: #a1edc9;
+}
+.del {
+  color: #f5a3ad;
+}
+a {
+  cursor: pointer;
+}
+#model-options select {
+  max-width: 140px;
 }

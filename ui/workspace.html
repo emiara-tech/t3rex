@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-__HASH__' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>T3Rex</title>
+    <style>
+      __STYLE__
+    </style>
+  </head>
+  <body>
+    <nav id="tabs" aria-label="Session tabs">
+      <span id="remote" class="ellipsis" hidden></span>
+      <div id="tabs-list" role="tablist"></div>
+      <span id="tabs-end"></span>
+      <button id="requests" title="Next agent request · Ctrl B then I" hidden></button>
+    </nav>
+    <section id="desk" aria-label="Workspace">
+      <div id="blank">
+        <div class="welcome">
+          <svg viewBox="0 0 106 72" fill="none" aria-hidden="true">
+            <rect
+              x="4"
+              y="8"
+              width="58"
+              height="46"
+              rx="10"
+              fill="#202530"
+              stroke="#596678"
+              stroke-width="1.5"
+            />
+            <path
+              d="m18 23 8 7-8 7m13 0h11"
+              stroke="#c6d3e8"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M48 33a9 9 0 0 1 9-9h36a9 9 0 0 1 9 9v20a9 9 0 0 1-9 9H65l-14 8v-10a9 9 0 0 1-3-7z"
+              fill="#203b38"
+              stroke="#629984"
+              stroke-width="1.5"
+            />
+            <path d="M62 39h26M62 48h17" stroke="#99efd0" stroke-width="2.5" stroke-linecap="round" />
+          </svg>
+          <h1>Open a workspace</h1>
+          <p>Start a shell in a project, then split the view to work with an agent.</p>
+          <div class="welcome-actions">
+            <button class="primary" id="choose-project">Open folder…</button>
+            <button class="secondary" id="t3-projects">T3 projects…</button>
+            <button class="secondary" id="home-shell">Home shell</button>
+          </div>
+          <button class="quiet" id="recover" hidden>Restore a closed pane</button>
+        </div>
+      </div>
+      <div id="landing" hidden></div>
+    </section>
+    <div id="prefix" hidden></div>
+    <div id="notice" role="status" hidden></div>
+    <div id="boot">Opening workspace…</div>
+    <script>
+      __SCRIPT__
+    </script>
+  </body>
+</html>

@@ -1,4 +1,5 @@
 import { resolve, relative, isAbsolute, sep } from 'node:path'
+import { initialMode, modelsForFolder } from './policy.ts'
 import type {
   Config,
   Draft,
@@ -8,23 +9,16 @@ import type {
   ShellEvent,
   Selection,
   Model,
-  Runtime,
   DetailEvent,
   Item,
   Run,
   Page,
   Request,
+  Message,
   Task,
   Checkpoint,
 } from './types.ts'
 
-export const runtimeNames: Record<Runtime, string> = {
-  'approval-required': 'Ask first',
-  'auto-accept-edits': 'Accept edits',
-  auto: 'Auto',
-  'full-access': 'Full access',
-}
-export const runtimeChoices = Object.keys(runtimeNames) as Runtime[]
 export const activeStatuses = new Set(['starting', 'running', 'waiting', 'preparing'])
 export const isActive = (t?: Thread) =>
   Boolean(t && (t.activeRunId || t.activityRunStatus || activeStatuses.has(t.status)))
@@ -34,7 +28,8 @@ export const isWorking = (t?: Thread) =>
     (isActive(t) || t.status === 'queued' || t.runningSubagentCount || t.pendingBackgroundTasks?.length),
   )
 export function status(t: Thread): string {
-  if (t.pendingRuntimeRequest) return t.pendingRuntimeRequest.kind === 'user_input' ? 'Question' : 'Review'
+  if (t.pendingRuntimeRequest)
+    return t.pendingRuntimeRequest.kind === 'user_input' ? 'Question' : 'Review'
   if (t.latestRunStopRequested && isActive(t)) return 'Stopping'
   if (t.status === 'failed' && !isActive(t)) return 'Failed'
   if (t.activityRunStatus === 'waiting' || t.status === 'waiting') return 'Waiting'
@@ -94,7 +89,9 @@ export class Directory {
         // A second "snapshot" can carry only repository identity enrichment.
         // T3's environmentShells reducer keeps the authoritative shell in that case.
         if (event.resolvedRepositoryIdentityRoots !== undefined) break
-        this.projects = new Map(event.snapshot.projects.filter((p) => !p.archivedAt).map((p) => [p.id, p]))
+        this.projects = new Map(
+          event.snapshot.projects.filter((p) => !p.archivedAt).map((p) => [p.id, p]),
+        )
         this.threads = new Map(
           event.snapshot.threads.filter((t) => !t.archivedAt && !t.deletedAt).map((t) => [t.id, t]),
         )
@@ -133,6 +130,38 @@ export class Directory {
   projectLabel(project: Project) {
     return this.isScratch(project) ? 'Scratch' : project.title
   }
+  // The workspace picker needs locations, never prompts or provider data.
+  locations() {
+    type Checkout = { path: string; branch?: string; count: number }
+    const projects = new Map<string, Map<string, Checkout>>()
+    for (const project of this.projects.values()) {
+      if (!isAbsolute(project.workspaceRoot)) continue
+      const path = project.workspaceRoot
+      projects.set(project.id, new Map([[path, { path, count: 0 }]]))
+    }
+    for (const thread of [...this.threads.values()].sort(byTime)) {
+      const folders = projects.get(thread.projectId)
+      const path = thread.worktreePath ?? this.projects.get(thread.projectId)?.workspaceRoot
+      if (!folders || !path || !isAbsolute(path)) continue
+      let location = folders.get(path)
+      if (!location) {
+        location = { path, count: 0 }
+        folders.set(path, location)
+      }
+      location.count++
+      if (!location.branch && thread.branch) location.branch = thread.branch
+    }
+    return [...this.projects.values()]
+      .filter((p) => projects.has(p.id))
+      .sort((a, b) => Number(!!b.pinnedAt) - Number(!!a.pinnedAt) || a.title.localeCompare(b.title))
+      .flatMap((p) =>
+        [...projects.get(p.id)!.values()].map((v) => ({
+          ...v,
+          title: this.projectLabel(p),
+          worktree: v.path !== p.workspaceRoot,
+        })),
+      )
+  }
   latest(project: Project) {
     return [...this.threads.values()]
       .filter((t) => t.projectId === project.id && t.lineage?.relationshipToParent !== 'subagent')
@@ -155,7 +184,7 @@ export class Directory {
     return best
   }
   worktreeThread(cwd: string) {
-    return this.recent()
+    return [...this.threads.values()]
       .filter((t) => t.worktreePath && containsPath(t.worktreePath, cwd))
       .sort(
         (a, b) =>
@@ -166,7 +195,38 @@ export class Directory {
       )[0]
   }
   recent(projectId?: string): Thread[] {
-    return [...this.threads.values()].filter((t) => !projectId || t.projectId === projectId).sort(byRecent)
+    return [...this.threads.values()]
+      .filter((t) => !projectId || t.projectId === projectId)
+      .sort(byRecent)
+  }
+  historyPage(project: Project | undefined, path: string, current?: string, query = '', page = 0) {
+    const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
+    const matches = project
+      ? [...this.threads.values()]
+          .filter((t) => {
+            if (
+              t.id === current ||
+              t.projectId !== project.id ||
+              (t.worktreePath ?? project.workspaceRoot) !== path
+            )
+              return false
+            if (!terms.length) return true
+            const text = (t.title + ' ' + t.modelSelection.model).toLowerCase()
+            return terms.every((term) => text.includes(term))
+          })
+          .sort(byRecent)
+      : []
+    const size = 40
+    const index = Math.max(0, Math.min(page, Math.ceil(matches.length / size) - 1))
+    const history = matches.slice(index * size, (index + 1) * size).map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: status(t),
+      model: t.modelSelection.model,
+      updated: t.updatedAt,
+      pinned: !!t.pinnedAt,
+    }))
+    return { history, page: index, size, total: matches.length }
   }
   provider(selection: Selection) {
     return this.config.providers.find((p) => p.instanceId === selection.instanceId)
@@ -174,15 +234,22 @@ export class Directory {
   model(selection: Selection) {
     return this.provider(selection)?.models.find((m) => m.slug === selection.model)
   }
-  providers(projectId: string) {
+  providers(projectId: string, path?: string) {
     const overrides = this.config.settings.projectSettingsOverrides?.[projectId]?.providerInstances
-    return this.config.providers.filter((p) => p.enabled && overrides?.[p.instanceId]?.enabled !== false)
+    return this.config.providers
+      .filter(
+        (p) =>
+          p.enabled &&
+          (overrides?.[p.instanceId]?.enabled ??
+            this.config.settings.providerInstances?.[p.instanceId]?.enabled) !== false,
+      )
+      .map((p) => (path ? { ...p, models: modelsForFolder(p, path) } : p))
   }
   draft(project?: Project, worktreePath?: string | null): Draft {
     const projectId = project?.id ?? ''
     const settings = this.config.settings
     const local = settings.projectSettingsOverrides?.[projectId]
-    const providers = this.providers(projectId).filter(available)
+    const providers = this.providers(projectId, worktreePath ?? project?.workspaceRoot).filter(available)
     const known = [
       local?.defaultModelSelection,
       project?.defaultModelSelection,
@@ -207,7 +274,7 @@ export class Directory {
     return {
       projectId,
       modelSelection: known ?? { instanceId: provider?.instanceId ?? '', model: model?.slug ?? '' },
-      runtimeMode: modes?.length && !modes.includes(runtime) ? modes[0] : runtime,
+      runtimeMode: initialMode(runtime, modes),
       interactionMode: 'default',
       workspaceStrategy: this.isScratch(project)
         ? { type: 'root' }
@@ -238,7 +305,7 @@ export class Timeline {
   #messageRow = new Map<string, number>()
   #oldestOrdinal = Infinity
   #latestOrdinal = -1
-  #userText = new Map<string, string>()
+  #userMessages = new Map<string, Message>()
   constructor(id: string) {
     this.id = id
   }
@@ -264,8 +331,8 @@ export class Timeline {
       if (p.thread.id !== this.id) return
       this.sequence = event.snapshotSequence
       this.loaded = true
-      this.#userText = new Map(
-        (p.messages ?? []).filter((m) => m.role === 'user').map((m) => [m.id, m.text]),
+      this.#userMessages = new Map(
+        (p.messages ?? []).filter((m) => m.role === 'user').map((m) => [m.id, m]),
       )
       this.runs = new Map(p.runs.map((r) => [r.id, r]))
       this.tasks = new Map(p.subagents.map((t) => [t.id, t]))
@@ -297,7 +364,7 @@ export class Timeline {
         break
       case 'message.updated': {
         const m = update.payload
-        if (m.role === 'user') this.#userText.set(m.id, m.text)
+        if (m.role === 'user') this.#userMessages.set(m.id, m)
         const pos = this.#messageRow.get(m.id)
         if (
           pos === undefined ||
@@ -311,7 +378,8 @@ export class Timeline {
         const row = update.payload
         const pos = this.#positions.get(row.id)
         if (pos === undefined) {
-          if (row.ordinal < this.#oldestOrdinal && this.#oldestOrdinal !== Infinity && this.cursor) return
+          if (row.ordinal < this.#oldestOrdinal && this.#oldestOrdinal !== Infinity && this.cursor)
+            return
           if (row.ordinal < this.#latestOrdinal) {
             const index = this.rows.findIndex((r) => r.threadId === this.id && r.ordinal > row.ordinal)
             this.rows.splice(index < 0 ? this.rows.length : index, 0, row)
@@ -359,7 +427,21 @@ export class Timeline {
   }
   queuedText(run: Run) {
     const pos = this.#messageRow.get(run.userMessageId)
-    return this.#userText.get(run.userMessageId) ?? (pos === undefined ? undefined : this.rows[pos]?.text)
+    return (
+      this.#userMessages.get(run.userMessageId)?.text ??
+      (pos === undefined ? undefined : this.rows[pos]?.text)
+    )
+  }
+  queuedUserMessage(run: Run) {
+    // A wakeup from a child and a notification can also have role "user".
+    // Their delivery belongs to the server, even when they share the queue.
+    const message = this.#userMessages.get(run.userMessageId)
+    return (
+      run.status === 'queued' &&
+      !!message &&
+      message.delegatedCompletion === undefined &&
+      message.notification === undefined
+    )
   }
   get pending() {
     return [...this.requests.values()]
@@ -375,7 +457,11 @@ export class Timeline {
     return [...this.runs.values()].findLast((r) => activeStatuses.has(r.status))
   }
   get queued() {
-    return [...this.runs.values()].filter((r) => r.status === 'queued')
+    return [...this.runs.values()]
+      .filter((r) => r.status === 'queued')
+      .sort(
+        (a, b) => (a.queuePosition ?? Infinity) - (b.queuePosition ?? Infinity) || a.ordinal - b.ordinal,
+      )
   }
   get lastAnswer() {
     return this.rows.findLast((r) => r.type === 'assistant_message' && this.visible(r) && r.text?.trim())

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+profile=/etc/apparmor.d/t3rex-experimental
+if [ "$1" = configure ] && [ -f "$profile" ] && [ ! -e /etc/apparmor.d/disable/t3rex-experimental ] &&
+   [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null 2>&1; then
+  apparmor_parser --replace --skip-cache "$profile"
+fi

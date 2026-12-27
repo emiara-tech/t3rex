@@ -1,0 +1,7 @@
+use demo-field from "local/field"
+
+component App:
+  view:
+    column:
+      demo-field width=240 height=44
+      iframe src="/local.html" sandbox="" width=240 height=120

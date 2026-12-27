@@ -9,6 +9,7 @@ import type {
   DetailEvent,
   ShellEvent,
   Project,
+  Provider,
   Thread,
   Item,
   Page,
@@ -101,6 +102,28 @@ export class T3 {
     this.#setConfig(await this.rpc.call<Config>('server.getConfig', {}))
     this.onChange()
   }
+  async refreshCatalog(instanceId: string, cwd: string) {
+    // Explicit, checkout-scoped discovery. Never ask the server to reload
+    // secrets or start sessions to bypass the model cache.
+    const { providers } = await this.rpc.call<{ providers: Provider[] }>('server.refreshProviders', {
+      instanceId,
+      cwd,
+      workspaceSnapshotsOnDemand: true,
+    })
+    const reply = providers.find((p) => p.instanceId === instanceId)
+    const provider = this.directory.config.providers.find((p) => p.instanceId === instanceId)
+    const snapshot = reply?.workspaceSnapshots?.find((s) => s.cwd === cwd)
+    if (!reply || !provider || reply.driver !== provider.driver)
+      throw Error('The provider changed. Reconnect first.')
+    if (snapshot?.fallbackCwd) throw Error('This checkout is missing. No fallback folder was selected.')
+    if (snapshot?.modelsPending) throw Error('T3 is still discovering models. Refresh again shortly.')
+    if (snapshot)
+      provider.workspaceSnapshots = [
+        snapshot,
+        ...(provider.workspaceSnapshots ?? []).filter((s) => s.cwd !== cwd).slice(0, 31),
+      ]
+    this.onChange()
+  }
   stop() {
     this.#unsubConfig?.()
     this.#unsubShell?.()
@@ -172,9 +195,13 @@ export class T3 {
     return project
   }
 
-  async launch(draft: Draft, message: string) {
-    const text = message.trim()
-    if (!draft.projectId || !draft.modelSelection.model || !draft.modelSelection.instanceId || !text) {
+  async launch(draft: Draft, text: string) {
+    if (
+      !draft.projectId ||
+      !draft.modelSelection.model ||
+      !draft.modelSelection.instanceId ||
+      !text.trim()
+    ) {
       throw new Error('Choose a project and a model, then enter a message.')
     }
     const result = await this.#write<{ threadId: string; projection: { thread: Thread } }>(
@@ -184,7 +211,14 @@ export class T3 {
         threadId: randomUUID(),
         creationSource: 'web',
         ...draft,
-        title: Array.from(text.replace(/\s+/g, ' ')).slice(0, 80).join(''),
+        title: Array.from(
+          text
+            .trim()
+            .split(/[\r\n]/, 1)[0]
+            .replace(/\s+/g, ' '),
+        )
+          .slice(0, 80)
+          .join(''),
         generateTitle: false,
         initialMessage: { messageId: randomUUID(), text, attachments: [] },
       },
@@ -244,12 +278,33 @@ export class T3 {
   cancelQueue(threadId: string, runId: string) {
     return this.#dispatch({ type: 'queued-run.cancel', threadId, runId })
   }
+  editQueue(threadId: string, runId: string, text: string) {
+    if (!text.trim()) throw Error('Enter a message to queue.')
+    return this.#dispatch({ type: 'queued-run.edit', threadId, runId, text })
+  }
+  startQueue(threadId: string, runId: string) {
+    return this.#dispatch({ type: 'queued-run.start', threadId, runId })
+  }
+  promoteQueue(threadId: string, queuedRunId: string, targetRunId: string) {
+    return this.#dispatch({
+      type: 'queued-message.promote-to-steer',
+      threadId,
+      queuedRunId,
+      targetRunId,
+    })
+  }
   answer(
     threadId: string,
     requestId: string,
     response: { decision: Decision } | { answers: Record<string, unknown> },
   ) {
-    return this.#dispatch({ type: 'runtime-request.respond', threadId, requestId, ...human, ...response })
+    return this.#dispatch({
+      type: 'runtime-request.respond',
+      threadId,
+      requestId,
+      ...human,
+      ...response,
+    })
   }
 
   async fork(sourceThreadId: string) {
@@ -294,8 +349,14 @@ export class T3 {
     return result.item
   }
   async diff(threadId: string, toTurnCount: number) {
-    const result = await this.rpc.call<Diff>('orchestration.getFullThreadDiff', { threadId, toTurnCount })
-    return [result.diff, ...(result.repositories ?? []).map((d) => 'Repository ' + d.name + '\n' + d.diff)]
+    const result = await this.rpc.call<Diff>('orchestration.getFullThreadDiff', {
+      threadId,
+      toTurnCount,
+    })
+    return [
+      result.diff,
+      ...(result.repositories ?? []).map((d) => 'Repository ' + d.name + '\n' + d.diff),
+    ]
       .filter(Boolean)
       .join('\n')
   }

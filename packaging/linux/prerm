@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+profile=/etc/apparmor.d/t3rex-experimental
+if [ "$1" = remove ] && [ -f "$profile" ] && [ -d /sys/kernel/security/apparmor ] &&
+   command -v apparmor_parser >/dev/null 2>&1 &&
+   grep -q '^t3rex-experimental ' /sys/kernel/security/apparmor/profiles; then
+  apparmor_parser --remove --skip-cache "$profile"
+fi
