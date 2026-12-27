@@ -432,12 +432,10 @@ function renderBook(message) {
   if (requestFocus && requestFocus === active()) {
     const target = requestFocus
     requestFocus = undefined
-    requestAnimationFrame(() => {
-      if (!dialogs.active && target === active()) {
-        if (target.request) target.view.review()
-        else focus()
-      }
-    })
+    if (!dialogs.active) {
+      if (target.request) target.view.review()
+      else focus()
+    }
   } else if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
 }
 

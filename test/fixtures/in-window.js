@@ -23,7 +23,24 @@
     const end = Date.now() + timeout
     do {
       if (check()) return
-      await wait(45)
+      if (!mac) {
+        await wait(45)
+        continue
+      }
+      // Background WebKit throttles timers. Wake on UI changes as well.
+      await new Promise((resolve) => {
+        const wake = () => {
+          observer.disconnect()
+          clearTimeout(timer)
+          resolve()
+        }
+        const observer = new MutationObserver(wake)
+        const options = { subtree: true, childList: true, attributes: true, characterData: true }
+        observer.observe(document, options)
+        const root = agent()
+        if (root) observer.observe(root, options)
+        const timer = setTimeout(wake, 45)
+      })
     } while (Date.now() < end)
     throw Error('Missing ' + label)
   }

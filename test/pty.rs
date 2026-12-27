@@ -198,7 +198,7 @@ fn resize_detach_and_pipe_a_real_diff_without_sending() -> Result<()> {
     screen.command("test -z \"$T3CODE_DEV_AUTH_TOKEN$OSC7577_TOKEN\" && printf 'env-safe\\n'")?;
     screen.until("env-safe")?;
     screen.command(
-        "stty raw -echo; printf 'binary-ready'; dd bs=1 count=4 2>/dev/null | od -A n -t x1; stty sane -echo; printf 'binary-done\\n'",
+        "stty raw -echo; printf 'binary-ready\\n'; dd bs=1 count=4 2>/dev/null | od -A n -t x1; stty sane -echo; printf 'binary-done\\n'",
     )?;
     screen.until("binary-ready")?;
     pty::send(
@@ -208,7 +208,12 @@ fn resize_detach_and_pipe_a_real_diff_without_sending() -> Result<()> {
         },
     )?;
     screen.until("binary-done")?;
-    assert!(screen.text.contains("1b 80 f3 ff"));
+    assert!(
+        screen
+            .text
+            .lines()
+            .any(|line| line.split_whitespace().eq(["1b", "80", "f3", "ff"]))
+    );
     screen.command(
         "printf 'mount %s\\n' \"$TERM\"; stty size; cd doc; export DINO=detach; printf 'cwd-ok\\n'",
     )?;
