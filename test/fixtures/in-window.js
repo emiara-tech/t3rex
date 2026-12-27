@@ -52,6 +52,12 @@
   async function terminal() {
     await until('composed characters in shell', () => terminalRow('composition=λé🌱λ'))
     report('terminal-compose')
+    for (const name of ['raw-ready', 'raw-keys', 'raw-smaller', 'sgr-ready', 'binary-ready']) {
+      await until(name, () => terminalRow(name))
+      report(name, point(tile('shell').querySelector('.xterm-screen')))
+    }
+    await until('normal screen', () => terminalRow('raw-finished') && terminalRow('composition=λé🌱λ'))
+    report('raw-finished')
     const preview = () => document.querySelector('.paste-preview')?.textContent
     await until('clipboard review', () => preview()?.includes('never') && preview().includes('↵'))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
