@@ -77,7 +77,7 @@ private final class StudioView: LocalStudio_StudioView {
   }
 
   func receive(_ text: String, from view: WKWebView?) {
-    guard !closed, view === page, text.utf8.count < 2_000_000 else { return }
+    guard !closed, view === page, text.utf8.count < 8_388_608 else { return }
     if text.first == "{" {
       guard let input, !text.contains("\n"), !text.contains("\r") else { return }
       let bytes = Data((text + "\n").utf8)

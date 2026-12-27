@@ -36,7 +36,10 @@ const send = (message) => {
     return false
   }
   const line = JSON.stringify(message)
-  if (new TextEncoder().encode(line).length >= 2000000) {
+  // Allow both versions of a full, JSON-escaped draft. PTYs have a
+  // separate 2 MB framing limit and can survive desktop app upgrades.
+  const limit = message.op === 'input' || message.op === 'binary' ? 2000000 : 8 * 1024 * 1024
+  if (new TextEncoder().encode(line).length >= limit) {
     toast('This action exceeds the desktop message limit. Shorten the text.')
     return false
   }

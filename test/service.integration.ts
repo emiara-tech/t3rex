@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname, resolve } from 'node:path'
-import { copyFile, mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rename, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { stopShell } from './fixtures/shell.ts'
@@ -145,6 +145,18 @@ test(
       assert.equal(ack.op, 'saved')
       assert.ok(!ack.merged)
     }
+    await t.test('editing a full draft survives JSON expansion and rejects overflow', async () => {
+      const base = 'short-reply\n\nlater context'
+      const full = '\x1b'.repeat(512 * 1024)
+      const next = full.slice(1) + 'Z'
+      await write(full, base)
+      await write(next, full)
+      const mark = service.send({ op: 'draft', id, text: next + 'λ', base: next })
+      const conflict = await service.wait('draft limit', (e) => e.op === 'saveFailed', mark)
+      assert.ok(conflict.stored === next)
+      await write(base, next)
+      assert.equal(t3.directory.threads.size, 0)
+    })
     const failed = await service.agent(id, (m) => m.nonce === 'stale', submit('short-reply', 'stale'))
     assert.equal(failed.kind, 'error')
     assert.equal(t3.directory.threads.size, 0)
@@ -226,6 +238,31 @@ test(
       assert.equal(JSON.parse(await readFile(state, 'utf8')).panes[id].draft, 'newer')
       assert.equal(count(), 2)
     })
+    await t.test(
+      'a shell handoff retries in the running workspace after a storage failure',
+      async () => {
+        const backup = join(profile, 'workspace.previous.json')
+        const inbox = join(profile, 'inbox')
+        await rm(backup)
+        await mkdir(backup)
+        const mark = input('printf "unsent after retry" | agent --here')
+        await service.wait(
+          'retry notice',
+          (e) => e.op === 'notice' && e.message.includes('Retrying automatically'),
+          mark,
+        )
+        assert.equal((await readdir(inbox)).length, 1)
+        assert.equal(JSON.parse(await readFile(state, 'utf8')).panes[id].draft, 'newer')
+        await rm(backup, { recursive: true })
+        const applied = await service.book(
+          (b) => b.panes[id]?.draft.includes('unsent after retry'),
+          mark,
+        )
+        assert.equal(applied.panes[id].draft, 'newer\n\nunsent after retry')
+        assert.deepEqual(await readdir(inbox), [])
+        assert.equal(count(), 2)
+      },
+    )
     await t.test(
       'a new linked worktree stays bound through discovery, delivery and opening a shell',
       async () => {

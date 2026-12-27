@@ -231,7 +231,7 @@ struct Studio<'a> {
     bridge: Option<Bridge>,
     retry: Instant,
     tx: Tx,
-    problem_files: HashSet<PathBuf>,
+    retry_files: HashMap<PathBuf, Instant>,
     // Sent text is cleared only when the matching request is accepted.
     submissions: HashMap<Id, (String, String)>,
 }
@@ -737,20 +737,37 @@ impl Studio<'_> {
     fn inbox(&mut self) -> Result<()> {
         let files = self.store.pending()?;
         if files.is_empty() {
+            self.retry_files.clear();
             return Ok(());
+        }
+        let now = Instant::now();
+        if !self.retry_files.is_empty() {
+            let remaining: HashSet<_> = files.iter().collect();
+            self.retry_files.retain(|file, _| remaining.contains(file));
         }
         let pending = files
             .into_iter()
-            .filter(|f| !self.problem_files.contains(f))
+            .filter(|f| self.retry_files.get(f).is_none_or(|at| now >= *at))
             .take(128)
             .collect::<Vec<_>>();
         for file in pending {
             match self.store.deliver(&mut self.book, &file) {
-                Ok(Some(_)) => self.changed(true)?,
-                Ok(None) => {}
+                Ok(delivered) => {
+                    self.retry_files.remove(&file);
+                    if delivered.is_some() {
+                        self.changed(true)?;
+                    }
+                }
                 Err(e) => {
-                    self.problem_files.insert(file);
-                    notify(format!("Saved the incoming text for recovery. {e}"))?;
+                    if self
+                        .retry_files
+                        .insert(file, now + Duration::from_secs(3))
+                        .is_none()
+                    {
+                        notify(format!(
+                            "Kept a shell handoff in the inbox. Retrying automatically. {e}"
+                        ))?;
+                    }
                 }
             }
         }
@@ -813,7 +830,9 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
     let reader = tx.clone();
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
-            if line.len() < 2_000_000 && reader.send(Incoming::Page(line)).is_err() {
+            // An editor write carries the saved and edited 512 KiB drafts.
+            // A JSON escape can take six bytes per input byte.
+            if line.len() < 8 * 1024 * 1024 && reader.send(Incoming::Page(line)).is_err() {
                 return;
             }
         }
@@ -829,7 +848,7 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
         bridge: None,
         retry: Instant::now(),
         tx,
-        problem_files: HashSet::new(),
+        retry_files: HashMap::new(),
         submissions: HashMap::new(),
     };
     app.store.save(&app.book)?;
