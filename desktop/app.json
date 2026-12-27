@@ -5,6 +5,7 @@
   "start_url": "/",
   "display": "standalone",
   "theme_color": "#181b21",
+  "icons": [{ "src": "icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }],
   "background_color": "#101217",
   "packages": ["local/studio"],
   "app": { "name": "T3Rex Experimental", "id": "tech.emiara.t3rex.exact" },

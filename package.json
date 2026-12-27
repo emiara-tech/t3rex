@@ -10,11 +10,14 @@
   },
   "scripts": {
     "build": "bash scripts/build.sh",
+    "icon": "node scripts/icon.mjs",
+    "package": "bash scripts/package.sh",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:integration": "node --test test/server.integration.ts",
     "test:service": "node --test --test-concurrency=1 test/service.integration.ts test/drivers.integration.ts",
     "test:desktop": "bash scripts/test-desktop.sh",
+    "test:package": "bash scripts/test-desktop.sh package",
     "assets": "node scripts/assets.mjs"
   },
   "dependencies": {
@@ -27,6 +30,7 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",

@@ -16,7 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 65
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_BUILD_JOBS: "3"
@@ -34,7 +34,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config rsync \
-            libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 xvfb xdotool xauth xclip fonts-dejavu-core
+            libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 xvfb xdotool xauth xclip fonts-dejavu-core \
+            desktop-file-utils shellcheck
+          shellcheck --severity=warning -x scripts/*.sh packaging/linux/{postinst,prerm,t3rex-experimental}
           if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
             # Let only the fixture app start WebKit's own sandbox on this runner.
             sudo apparmor_parser -r test/host/fixture.apparmor
@@ -60,3 +62,22 @@ jobs:
         run: pnpm run test:service
       - name: Exercise the native host and real workspace
         run: pnpm run test:desktop
+      - name: Assemble and verify the release archives
+        run: pnpm run package
+      - name: Install the release in the disposable Ubuntu runner
+        if: runner.os == 'Linux'
+        run: |
+          (cd dist/packages && sha256sum -c SHA256SUMS)
+          sudo dpkg -i dist/packages/*.deb
+          dpkg -V t3rex-experimental
+      - name: Launch the unmodified release with a private home
+        run: pnpm run test:package
+      - name: Save experimental packages and checksums
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: T3Rex-${{ matrix.os }}-${{ github.sha }}
+          path: dist/packages/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

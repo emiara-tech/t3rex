@@ -2,10 +2,14 @@
 # Never drive the user's display or clipboard.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+suite=test/desktop.integration.ts
+if [[ ${1:-} == package ]]; then
+  suite=test/package.integration.ts
+fi
 if [[ $(uname) == Darwin ]]; then
-  exec pnpm exec node --test test/desktop.integration.ts
+  exec pnpm exec node --test "$suite"
 fi
 unset WAYLAND_DISPLAY
 export GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 T3REX_TEST_XVFB=1
 export GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
-exec xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' dbus-run-session -- pnpm exec node --test test/desktop.integration.ts
+exec xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' dbus-run-session -- pnpm exec node --test "$suite"

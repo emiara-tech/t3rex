@@ -48,7 +48,8 @@ test(
     await copyFile(join(tools, 't3rex-core'), exe)
     // Withhold one acknowledgement, after a real T3 dispatch. The crash happens
     // in the copied adapter and is never enabled by a production flag.
-    await copyFile(join(tools, 'bridge.cjs'), join(bin, 'adapter.cjs'))
+    const scripts = process.platform === 'darwin' ? join(tools, '../Resources/Studio') : tools
+    await copyFile(join(scripts, 'bridge.cjs'), join(bin, 'adapter.cjs'))
     await writeFile(
       join(bin, 'bridge.cjs'),
       [

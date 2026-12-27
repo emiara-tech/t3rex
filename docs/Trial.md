@@ -24,3 +24,11 @@ The server script downloads and checks a pinned upstream release in `.research`.
 - For an isolated Linux host check, run `xvfb-run -a dbus-run-session -- test/host/linux.sh dist/T3RexExperimental`. This replaces the page and helper only in a temporary directory to test the native toolbar, focus, input, resize and pipe independently.
 
 A passing fixture does not establish account-specific provider behavior. See [recorded runs](Progress.md).
+
+## Packages
+
+`pnpm run package` rebuilds the product, verifies the pinned Node archive, collects licenses, extracts each package and checks the runtime, adapter, workspace script hash, and absence of build paths and test helpers. It also checks the Mac bundle signature after ZIP extraction. Linux builds on Ubuntu 24.04 produce a Debian package in addition to the portable archive.
+
+Use a disposable Ubuntu guest for the installation trial. Verify the sums inside `dist/packages`, install the package and run `pnpm run test:package` from the checkout with the same `T3REX_CLI` as above. This test launches the installed entry point under Xvfb with a private home and only system directories on PATH. It verifies project opening, an actual shell-to-draft handoff, an adapter session, no submitted thread and a new shell tab. The Mac package test opens the extracted app on the ephemeral macOS runner. A release Mac window is visible, so this test is restricted to CI.
+
+Ubuntu may restrict unprivileged user namespaces. In a disposable runner with that restriction, `sudo apparmor_parser -r test/host/fixture.apparmor` admits the temporary desktop copy's path. Keep this test-only policy off personal machines. The installed package has its own policy tied to the root-owned executable. Neither trial turns off WebKit sandboxing.

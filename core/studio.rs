@@ -143,7 +143,13 @@ impl Bridge {
             .parent()
             .context("No helper folder")?
             .to_owned();
-        let script = folder.join("bridge.cjs");
+        // A macOS bundle reserves Contents/Helpers for signed executables.
+        // A standalone copy of the service keeps its adapter alongside it.
+        let script = if cfg!(target_os = "macos") && folder.ends_with("Contents/Helpers") {
+            folder.join("../Resources/Studio/bridge.cjs")
+        } else {
+            folder.join("bridge.cjs")
+        };
         ensure!(
             script.is_file(),
             "Missing T3 adapter. Rebuild the application."

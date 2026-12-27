@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+case ${1:-} in
+  --help|-h) echo "Usage: t3rex-experimental [folder]"; exit 0 ;;
+esac
+if [ "$#" -gt 1 ]; then
+  echo 'Usage: t3rex-experimental [folder]' >&2
+  exit 2
+fi
+if [ "$#" -eq 1 ]; then
+  if [ ! -d "$1" ]; then
+    echo 'Choose an existing project folder.' >&2
+    exit 2
+  fi
+  T3REX_OPEN=$(realpath -e -- "$1")
+  export T3REX_OPEN
+fi
+root=$(dirname "$(readlink -f -- "$0")")
+exec "$root/app"

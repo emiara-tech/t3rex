@@ -21,13 +21,21 @@ Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry 
 
 Use **Options** to refresh the model list in the current checkout. The permission picker shows the modes supported by the selected provider. Review permission requests in the conversation. Project-wide approval rules and private requests require the original T3 Code client.
 
+## Try a package
+
+Use the artifacts from a successful [Desktop branch run](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml?query=branch%3Aexpo-exact) or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
+
+- **Ubuntu 24.04 amd64** · In the directory with the checksums and packages, run `sha256sum -c SHA256SUMS` and install the matching `.deb` with `sudo apt install ./T3Rex-*-ubuntu-24.04-amd64.deb`. Open T3Rex Experimental from the menu or run `t3rex-experimental "$PWD"`. The package supplies an AppArmor profile for the installed WebKit host. The sandbox stays enabled.
+- **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental "$PWD"`. Keep the directory together. This needs compatible glibc, GTK 4, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.
+- **Apple silicon** · For a local build, run `shasum -a 256 -c SHA256SUMS` in `dist/packages` and open the unzipped application. The experimental app is ad hoc signed. Downloaded archives lack Developer ID signing and notarization, so Gatekeeper can block them. Build locally to try it.
+
 ## Build from source
 
 Use Git, Rust via rustup (the checkout pins the toolchain), Node 24 LTS or 26, pnpm, and rsync. Keep the project-local `.research` directory while building. Exact's native builds use its source tree. The first build compiles several hundred crates.
 
 - **macOS 14+ on Apple silicon** needs Xcode with its macOS SDK selected. The development app is ad hoc signed.
 - **Linux x86-64** needs GTK 4.14 or newer, WebKitGTK 6.0 and a C toolchain. On Ubuntu 24.04 use `build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev rsync`. Use `xdg-utils` to open links and folders.
-- **Agent panes** need Node on PATH and a compatible T3 CLI. Set `T3REX_CLI` to its absolute path when needed. The reference integration uses T3 0.1.18 and orchestration protocol 2.
+- **Agent panes** need a compatible T3 CLI. Set `T3REX_CLI` to its absolute path when needed. Development builds also need Node on PATH. The reference integration uses T3 0.1.18 and orchestration protocol 2.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -44,6 +52,8 @@ T3REX_OPEN="$PWD" dist/T3RexExperimental/app
 # macOS
 T3REX_OPEN="$PWD" dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
 ```
+
+Run `pnpm run package` to rebuild in release mode and write archives and SHA-256 checksums to `dist/packages`. The Ubuntu package also requires `dpkg-deb` and `xz-utils`. The intermediate host built by Exact alone omits the workspace service and assets. Distribute only the assembled packages.
 
 ## Working in a session
 

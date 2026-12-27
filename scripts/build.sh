@@ -12,13 +12,27 @@ case $(uname -s)/$(uname -m) in
   *) echo 'Supported build hosts are Apple silicon and x86-64 Linux.' >&2; exit 1 ;;
 esac
 args=(build "$platform" --json)
+host=desktop
 if [[ "${PROFILE:-}" == release ]]; then
   args+=(--release --version "$(node -p "require('./package.json').version.split('-')[0]")")
+  if [[ "$platform" == linux ]]; then
+    # A release uses a separate cache because the native provider cache key
+    # does not include compiler source remapping.
+    host=dist/linux-host
+    mkdir -p "$host"
+    rsync -rt --delete --exclude=/target --exclude=/.exact desktop/ "$host/"
+  fi
 fi
 mkdir -p dist
 report="$PWD/dist/exact-$platform.json"
 echo "Building the $platform host with Exact…"
-(cd desktop && "$compiler" check "$platform" && "$compiler" "${args[@]}" >"$report") || {
+(
+  if [[ "$host" == dist/linux-host ]]; then
+    T3REX_RUSTC=$(rustup which rustc)
+    export T3REX_RUSTC T3REX_ROOT="$PWD" RUSTC="$PWD/scripts/linux-rustc.sh"
+  fi
+  cd "$host" && "$compiler" check "$platform" && "$compiler" "${args[@]}" >"$report"
+) || {
   test ! -s "$report" || cat "$report" >&2
   exit 1
 }
