@@ -88,6 +88,16 @@ test(
       { mode: 0o700 },
     )
     await writeFile(join(cwd, 'example.txt'), 'piped-context\n')
+    if (!mac) await writeFile(join(root, '.inputrc'), 'set enable-bracketed-paste on\n')
+    await writeFile(
+      join(root, 'rows'),
+      [
+        'export REATTACH=alive',
+        'awk \'BEGIN { for (i=1; i<=31000; i++) print "scroll-row-" i }\'',
+        "printf '\\033]52;c;dW5leHBlY3RlZA==\\007'",
+        "printf 'Selected λ漢字 🌱\\n'",
+      ].join('\n') + '\n',
+    )
     await writeFile(
       join(cwd, 'example.png'),
       Buffer.from(
@@ -157,7 +167,7 @@ test(
     let windowId = ''
     const snap = async (label: string) => {
       if (!snapshots || !windowId) return
-      await delay(label === 'draft' ? 1500 : 300)
+      await delay(label === 'draft' || label === 'paste' ? 1500 : 300)
       execFileSync('import', ['-window', windowId, join(snapshots, label + '.png')], { timeout: 3500 })
     }
     type Rect = {
@@ -179,6 +189,28 @@ test(
         String(Math.round(border + r.left + x)),
         String(Math.round(840 - r.innerHeight - 28 - border + r.top + r.height / 2)),
       ]
+    }
+    const clipboard = () =>
+      execFileSync('xclip', ['-selection', 'clipboard', '-o'], {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+    async function setClipboard(text: string) {
+      const writer = spawn('xclip', ['-selection', 'clipboard', '-in', '-quiet'], {
+        stdio: ['pipe', 'ignore', 'ignore'],
+      })
+      t.after(() => {
+        if (writer.exitCode == null && !writer.signalCode) writer.kill()
+      })
+      writer.stdin.end(text)
+      await until('private clipboard', () => {
+        try {
+          return clipboard() === text
+        } catch {
+          return false
+        }
+      })
     }
     const stageReached = async (name: string) => {
       let point: Rect | undefined
@@ -223,10 +255,61 @@ test(
     }
     await stageReached('terminal')
     if (!mac) {
+      await setClipboard('printf \'cancel\' > "$HOME/never"\n')
+      xdo('key', 'ctrl+shift+v')
+      await stageReached('confirm')
+      await snap('paste')
+      xdo('key', 'Escape')
+      await stageReached('cancelled')
+      const script = '. "$HOME/rows"\n'
+      await setClipboard(script)
+      xdo('key', 'ctrl+shift+v')
+      const button = await stageReached('paste')
+      await snap('accepted')
+      xdo(...at(button), 'click', '1')
+      await stageReached('bracket')
+      xdo('key', 'Return')
+      await stageReached('scrollback')
+      assert.equal(existsSync(join(root, 'never')), false, 'Cancelled paste reached the shell')
+      assert.equal(clipboard(), script, 'Escape sequence mutated the clipboard')
+      xdo('key', 'ctrl+shift+f')
+      await stageReached('find')
+      xdo('type', '--delay', '8', 'scroll-row-29876')
+      await stageReached('found')
+      xdo('key', 'Escape', 'Return')
+      await stageReached('prompt')
       xdo('type', '--delay', '5', pipe)
       xdo('key', 'Return')
     }
     await stageReached('options')
+    if (!mac) {
+      const split = await stageReached('divider')
+      xdo(...at(split), 'mousedown', '1', ...at(split, 105), 'sleep', '0.08', 'mouseup', '1')
+      const handle = await stageReached('resized')
+      const edge = await stageReached('edge')
+      xdo(...at(handle, 32), 'mousedown', '1', ...at(edge), 'sleep', '0.08', 'mouseup', '1')
+      await stageReached('moved')
+      xdo('key', 'ctrl+b', 'm')
+      await stageReached('lifted')
+      xdo('key', 'ctrl+b', 'g')
+      const row = await stageReached('joined')
+      xdo(
+        ...at(row, 2),
+        'mousedown',
+        '1',
+        ...at(row, 37),
+        'sleep',
+        '0.06',
+        ...at(row, row.width - 9),
+        'mouseup',
+        '1',
+      )
+      await stageReached('highlighted')
+      xdo('key', 'ctrl+shift+c')
+      await until('copied Unicode selection', () => clipboard().trimEnd() === 'Selected λ漢字 🌱')
+      xdo('key', 'ctrl+b', 'a')
+      await stageReached('context')
+    }
     await stageReached('draft')
     assert.equal(t3.directory.threads.size, 0, 'Shell must leave the draft unsent')
     if (!mac) {
@@ -264,13 +347,7 @@ test(
       xdo('key', 'ctrl+c')
       await until('clipboard after pane swap', () => {
         try {
-          return (
-            execFileSync('xclip', ['-selection', 'clipboard', '-o'], {
-              encoding: 'utf8',
-              timeout: 2000,
-              stdio: ['ignore', 'pipe', 'ignore'],
-            }) === 'Both clients'
-          )
+          return clipboard() === 'Both clients'
         } catch {
           return false
         }

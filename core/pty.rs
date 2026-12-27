@@ -46,6 +46,7 @@ impl From<Size> for PtySize {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Request {
     Input { text: String },
+    Binary { data: String },
     Resize { size: Size },
     Stop,
 }
@@ -326,6 +327,10 @@ pub fn serve(id: Id, size: Size) -> Result<()> {
         "TMUX_PANE",
         "STY",
         "OSC7577_TOKEN",
+        "T3CODE_DEV_AUTH_TOKEN",
+        "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN",
+        "T3REX_SSH",
+        "T3REX_SSH_CONFIG",
     ] {
         command.env_remove(name);
     }
@@ -398,6 +403,16 @@ pub fn serve(id: Id, size: Size) -> Result<()> {
                     match serde_json::from_slice::<Request>(&line) {
                         Ok(Request::Input { text }) => {
                             if output.lock().unwrap().write_all(text.as_bytes()).is_err() {
+                                break;
+                            }
+                        }
+                        // Legacy mouse protocols encode positions above 95 as raw bytes.
+                        // Passing these through a UTF-8 string corrupts input in TUIs.
+                        Ok(Request::Binary { data }) => {
+                            let Ok(bytes) = STANDARD.decode(data) else {
+                                continue;
+                            };
+                            if output.lock().unwrap().write_all(&bytes).is_err() {
                                 break;
                             }
                         }

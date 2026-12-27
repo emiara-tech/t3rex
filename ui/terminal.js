@@ -64,6 +64,31 @@ export function createTerminal(host, id, api) {
   })
   host.classList.add('shell')
   const surface = node('div', 'terminal')
+  // WebKit can deliver a paste through the Edit menu, middle button or
+  // Shift+Insert without going through a workspace accelerator. Intercept it
+  // before xterm normalizes newlines and forwards them as carriage returns.
+  surface.addEventListener(
+    'paste',
+    (event) => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (event.isTrusted) api.paste(event.clipboardData?.getData('text/plain') || '')
+    },
+    true,
+  )
+  surface.addEventListener(
+    'beforeinput',
+    (event) => {
+      if (
+        ['insertFromPaste', 'insertFromDrop', 'insertFromPasteAsQuotation'].includes(event.inputType)
+      ) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+    },
+    true,
+  )
+  surface.addEventListener('drop', (event) => event.preventDefault())
   const fit = new FitAddon(),
     search = new SearchAddon()
   term.loadAddon(fit)
@@ -128,14 +153,14 @@ export function createTerminal(host, id, api) {
     opening = false
   let pending = 0,
     flushing = [],
-    replaying = true
+    generation = 0
   const post = (data) => api.send({ ...data, id })
   const size = () => ({ cols: term.cols, rows: term.rows })
   term.onData((text) => {
-    if (live && !replaying) post({ op: 'input', text })
+    if (live) post({ op: 'input', text })
   })
   term.onBinary((text) => {
-    if (live && !replaying) post({ op: 'input', text })
+    if (live) post({ op: 'binary', data: btoa(text) })
   })
   term.onTitleChange((title) => api.title(title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 140)))
   term.onBell(() => api.bell())
@@ -164,7 +189,7 @@ export function createTerminal(host, id, api) {
   restart.onclick = () => {
     stopped.hidden = true
     live = false
-    replaying = true
+    generation++
     post({ op: 'mount', size: size(), restart: true })
     term.focus()
   }
@@ -175,9 +200,13 @@ export function createTerminal(host, id, api) {
       case 'attached':
       case 'reset':
         live = false
-        replaying = true
+        generation++
         stopped.hidden = true
-        term.reset()
+        // Parse queued bytes before resetting. A late callback from an older
+        // stream must never put the emulator into interactive mode during replay.
+        term.write('', () => {
+          if (!disposed) term.reset()
+        })
         api.status('Restoring')
         break
       case 'output': {
@@ -193,18 +222,19 @@ export function createTerminal(host, id, api) {
         })
         break
       }
-      case 'live':
+      case 'live': {
+        const current = generation
         term.write('', () => {
-          if (disposed) return
+          if (disposed || current !== generation) return
           live = true
-          replaying = false
           post({ op: 'size', size: size() })
           api.status('Running')
         })
         break
+      }
       case 'exit':
         live = false
-        replaying = true
+        generation++
         reason.textContent = event.status === 'Success' ? 'Shell exited' : event.status
         restart.textContent = event.status.startsWith('Connection lost') ? 'Reattach' : 'New shell'
         stopped.hidden = false
@@ -218,6 +248,9 @@ export function createTerminal(host, id, api) {
     receive,
     get live() {
       return live
+    },
+    get generation() {
+      return generation
     },
     get selection() {
       return term.getSelection()
@@ -249,6 +282,7 @@ export function createTerminal(host, id, api) {
     reconnect() {
       mounted = false
       live = false
+      generation++
       layout()
     },
     dispose() {

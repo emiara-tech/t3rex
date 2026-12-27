@@ -69,6 +69,10 @@ enum Op {
         id: Id,
         text: String,
     },
+    Binary {
+        id: Id,
+        data: String,
+    },
     Size {
         id: Id,
         size: Size,
@@ -545,6 +549,10 @@ impl Studio<'_> {
             Op::Input { id, text } => {
                 let t = self.terms.get(&id).context("Terminal disconnected.")?;
                 pty::send(&t.stream, &Request::Input { text })
+            }
+            Op::Binary { id, data } => {
+                let t = self.terms.get(&id).context("Terminal disconnected.")?;
+                pty::send(&t.stream, &Request::Binary { data })
             }
             Op::Size { id, size } => {
                 if let Some(t) = self.terms.get(&id) {

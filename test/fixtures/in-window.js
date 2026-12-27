@@ -41,11 +41,91 @@
     const { left, top, width, height } = el.getBoundingClientRect()
     return { left, top, width, height, innerWidth, innerHeight }
   }
+  const terminalRow = (word) =>
+    Array.from(tile('shell').querySelectorAll('.xterm-rows > div')).find((row) =>
+      row.textContent.includes(word),
+    )
+  async function terminal() {
+    const preview = () => document.querySelector('.paste-preview')?.textContent
+    await until('clipboard review', () => preview()?.includes('never') && preview().includes('↵'))
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const cancel = document.querySelector('.panel-foot .secondary')
+    const button = point(cancel)
+    if (document.elementFromPoint(button.left + 6, button.top + 6) !== cancel)
+      throw Error('Paste preview controls are obscured')
+    report('confirm')
+    await until('paste dismissal', () => !preview())
+    report('cancelled')
+    await until('confirmed paste', () => preview()?.includes('rows'))
+    report('paste', point(document.querySelector('.panel-foot .primary')))
+    await until(
+      'readline bracketed paste',
+      () => terminalRow('$HOME/rows') && document.activeElement.closest('.xterm'),
+    )
+    report('bracket')
+    await until(
+      'tail of long output',
+      () => terminalRow('Selected λ漢字 🌱') && terminalRow('scroll-row-31000'),
+    )
+    report('scrollback')
+    await until('search input', () => document.activeElement.matches('.term-find input'))
+    report('find')
+    await until('scrollback match', () => terminalRow('scroll-row-29876'))
+    report('found')
+    await until(
+      'restored prompt',
+      () => terminalRow('Selected λ漢字 🌱') && document.activeElement.closest('.xterm'),
+    )
+    report('prompt')
+  }
+  async function manipulate(agentPane) {
+    const shell = tile('shell')
+    const rows = shell.querySelector('.xterm-rows')
+    const original = point(shell)
+    report('divider', point(document.querySelector('.divider')))
+    await until('wider terminal', () => point(shell).width > original.width + 70)
+    report('resized', point(agentPane.querySelector('.tile-head')))
+    const target = point(shell)
+    report('edge', { ...target, top: target.top + target.height - 40, height: 1 })
+    await until('vertical split', () => point(agentPane).top > point(shell).top + 80)
+    report('moved')
+    await until(
+      'agent in a separate tab',
+      () =>
+        !tile('shell') &&
+        tile('agent') === agentPane &&
+        document.querySelectorAll('[role="tab"]').length === 2,
+    )
+    report('lifted')
+    await until(
+      'attached again',
+      () =>
+        tile('shell') === shell &&
+        point(agentPane).left > point(shell).left + 80 &&
+        terminalRow('Selected λ漢字 🌱'),
+    )
+    if (rows !== shell.querySelector('.xterm-rows')) throw Error('Remounted terminal after move')
+    report('joined', point(terminalRow('Selected λ漢字 🌱')))
+    await until(
+      'terminal selection',
+      () => shell.classList.contains('active') && shell.querySelector('.selected-text'),
+    )
+    report('highlighted')
+    await until(
+      'appended selection',
+      () =>
+        find('#prompt').value.trimEnd().endsWith('Selected λ漢字 🌱') &&
+        agentPane.classList.contains('active'),
+    )
+    if (!find('#prompt').value.includes('+piped-context')) throw Error('Selection replaced the draft')
+    report('context')
+  }
   try {
     await until('rendered terminal', () =>
       tile('shell')?.querySelector('.xterm-rows')?.textContent.includes('shell-ready'),
     )
     report('terminal')
+    if (!mac) await terminal()
     await until(
       'agent draft',
       () => find('#prompt')?.value.includes('Review this output') && !find('#send').disabled,
@@ -70,6 +150,7 @@
     report('options')
     const root = agent(),
       pane = tile('agent')
+    if (!mac) await manipulate(pane)
     report('draft')
     if (mac) key('p', { metaKey: true })
     await until('palette', () => document.querySelector('[role="dialog"][aria-label="Commands"]'))
@@ -89,6 +170,8 @@
     await until('first content', () => find('article.answer strong')?.textContent === 'Both clients')
     if (!find('article.user .patch code')?.textContent.includes('\n+piped-context'))
       throw Error('Piped patch lost its original formatting')
+    if (!mac && !find('article.user .patch + div')?.textContent.includes('Selected λ漢字 🌱'))
+      throw Error('Selection hidden inside a folded diff')
     if (!find('#activity').textContent) throw Error('No active stream')
     const before = pane.getBoundingClientRect().x
     const selection = document.getSelection()

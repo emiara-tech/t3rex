@@ -122,7 +122,9 @@ svg.icon.more {
   flex-shrink: 0;
   color: var(--accent);
   background: #203733;
-  font: 600 11px/22px ui-monospace, monospace;
+  font:
+    600 11px/22px ui-monospace,
+    monospace;
   padding: 0 8px;
   margin-right: 4px;
   border-radius: 5px;
@@ -568,6 +570,23 @@ textarea.form-input {
   margin: 0 9px 16px;
   color: #c0c9d6;
   overflow-wrap: anywhere;
+}
+.paste-preview {
+  margin: 0 6px;
+  padding: 10px;
+  max-height: 30vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  border-radius: 7px;
+  background: #14171e;
+  font:
+    13px/1.5 'SF Mono',
+    Menlo,
+    'DejaVu Sans Mono',
+    monospace;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .panel-foot {
   padding: 10px 6px 0;

@@ -100,7 +100,8 @@ private final class StudioView: LocalStudio_StudioView {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(value, forType: .string)
     case "paste":
-      if let text = NSPasteboard.general.string(forType: .string) { deliver("paste", text) }
+      let text = NSPasteboard.general.string(forType: .string) ?? ""
+      deliver("paste", value + ":" + text)
     default: break
     }
   }

@@ -302,6 +302,7 @@ function createTile(pane) {
       send,
       button,
       browse,
+      paste: (text) => pasteText(t, t.view.generation, text),
       reserved,
       title: (title) => {
         t.title = title
@@ -688,9 +689,23 @@ function copy(t) {
   if (text) native('copy:' + text)
 }
 function paste(t) {
-  if (!t || t.kind !== 'shell') return
-  pasteTarget = t.id
-  native('paste')
+  if (!t || t.kind !== 'shell' || !t.view.live) return
+  pasteTarget = { tile: t, generation: t.view.generation, ticket: uid() }
+  native('paste:' + pasteTarget.ticket)
+}
+async function pasteText(tile, generation, text) {
+  const ready = () =>
+    active() === tile &&
+    tile.view.live &&
+    generation === tile.view.generation &&
+    !waiting &&
+    !dialogs.active
+  if (!text || !ready()) return
+  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(text)) {
+    const ok = await dialogs.paste(text)
+    if (!ok || !ready()) return
+  }
+  tile.view.paste(text)
 }
 function paneItems(t) {
   const id = t.id
@@ -955,7 +970,7 @@ function keyAction(e, predict = false) {
     if (k === 'w') return invoke(() => currentTab && action('close', { id: currentTab.focus }))
     if (k === 'enter') return invoke(() => opposite())
     if (k === 'z' && e.shiftKey) return invoke(() => action('zoom'))
-    if (active()?.kind === 'shell') {
+    if (active()?.kind === 'shell' && !e.target?.closest?.('.term-find')) {
       if (k === 'c') return invoke(() => copy(active()))
       if (k === 'v') return invoke(() => paste(active()))
       if (k === 'f') return invoke(() => active().view.find())
@@ -1043,28 +1058,17 @@ window.__native = (channel, value) => {
     if (pending.length) return Promise.all(pending)
   }
   if (channel === 'folder' && value) send({ op: 'open', folder: value, kind: openingKind })
-  if (channel === 'paste' && value) {
-    const target = tiles.get(pasteTarget)
+  if (channel === 'paste' && pasteTarget && value.startsWith(pasteTarget.ticket + ':')) {
+    const { tile, generation, ticket } = pasteTarget
     pasteTarget = null
-    if (target?.kind === 'shell') {
-      if (/[\r\n\x1b]/.test(value)) {
-        dialogs
-          .confirm(
-            'Paste into the shell?',
-            'This text includes line breaks or escape sequences. A shell may run it immediately.',
-            'Paste',
-          )
-          .then((ok) => {
-            if (ok && tiles.get(target.id) === target) target.view.paste(value)
-          })
-      } else target.view.paste(value)
-    }
+    pasteText(tile, generation, value.slice(ticket.length + 1))
   }
   if (channel === 'command' && commandHandlers[value]) {
     if (dialogs.active) dialogs.close()
     commandHandlers[value]()
   }
   if (channel === 'stopped') {
+    pasteTarget = null
     $('boot').hidden = true
     waiting = true
     partial = ''

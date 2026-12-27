@@ -2,13 +2,13 @@
 use super::api::studio_view::{Command, Events, Implementation, Props};
 use exact_linux::desktop::views::gtk::{
     self, gio,
-    glib::{self, gobject_ffi::GObject, translate::*, Object, Priority},
+    glib::{self, Object, Priority, gobject_ffi::GObject, translate::*},
     prelude::*,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    ffi::{c_char, CString, OsStr},
+    ffi::{CString, OsStr, c_char},
     path::PathBuf,
     ptr,
     rc::Rc,
@@ -243,12 +243,17 @@ impl Channel {
             "copy" => self.page.clipboard().set_text(value),
             "paste" => {
                 let weak = Rc::downgrade(self);
+                let ticket = value.to_owned();
                 let clipboard = self.page.clipboard();
                 glib::spawn_future_local(async move {
-                    if let Ok(Some(text)) = clipboard.read_text_future().await {
-                        if let Some(host) = weak.upgrade() {
-                            host.deliver("paste", text.as_bytes());
-                        }
+                    let text = clipboard
+                        .read_text_future()
+                        .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    if let Some(host) = weak.upgrade() {
+                        host.deliver("paste", format!("{ticket}:{text}").as_bytes());
                     }
                 });
             }

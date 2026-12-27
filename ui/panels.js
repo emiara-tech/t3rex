@@ -61,6 +61,25 @@ export function panels(focus) {
     controls(panel, 'Cancel', affirm, () => close(true), /stop|delete|forget|terminate/i.test(affirm))
     return promise
   }
+  function paste(text) {
+    const { panel, promise } = show('Paste into the shell?', 'small')
+    const message =
+      'This text includes line breaks or control characters. The shell may run it immediately.'
+    const preview =
+      text.length > 4096 ? text.slice(0, 3072) + '\n… shortened preview …\n' + text.slice(-1024) : text
+    const visible = preview.replace(
+      /[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
+      (ch) => {
+        if (ch === '\n') return '↵\n'
+        if (ch === '\r') return '␍'
+        if (ch === '\t') return '⇥'
+        return '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')
+      },
+    )
+    panel.append(el('p', 'explanation', message), el('pre', 'paste-preview', visible))
+    controls(panel, 'Cancel', 'Paste', () => close(true))
+    return promise
+  }
   function edit(title, initial, multi = false, affirm = 'Save') {
     const { panel, promise } = show(title, 'small')
     const input = el(multi ? 'textarea' : 'input', 'form-input')
@@ -199,6 +218,7 @@ export function panels(focus) {
     edit,
     diff,
     confirm,
+    paste,
     close,
     busy,
     get active() {

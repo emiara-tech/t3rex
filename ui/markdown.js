@@ -5,6 +5,7 @@ import { extractFenceLanguage, extractFenceTitle, highlighterLanguageOf } from '
 import purify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import diff from 'highlight.js/lib/languages/diff'
+import { handoffParts } from '../src/patch.ts'
 hljs.registerLanguage('diff', diff)
 const decoder = new TextDecoder()
 let ready = false
@@ -168,17 +169,19 @@ function patchView(source, send) {
 export function markdown(text, user = false, previous, send, selected) {
   const out = previous || document.createElement('article')
   out.className = user ? 'user' : 'answer'
-  const patch = user && /(?:^|\r?\n\r?\n)(?=diff --git [^\r\n]+\r?\n)/.exec(text)
-  const offset = patch && patch.index + patch[0].length
-  const prose = patch ? text.slice(0, patch.index) : text
-  const blocks = prose ? splitMarkdownBlocks(prose) || [prose] : []
-  if (patch) blocks.push(text.slice(offset))
-  for (const [index, source] of blocks.entries()) {
+  const parts = user ? handoffParts(text) : [{ source: text, patch: false }]
+  const blocks = parts.flatMap((part) => {
+    if (part.patch) return [part]
+    return (splitMarkdownBlocks(part.source) || [part.source]).map((source) => ({
+      source,
+      patch: false,
+    }))
+  })
+  for (const [index, { source, patch }] of blocks.entries()) {
     const existing = out.children[index]
-    if (existing?.source === source) continue
+    if (existing?.source === source && existing.classList.contains('patch') === patch) continue
     if (existing && selected?.intersectsNode(existing)) continue
-    const next =
-      patch && index === blocks.length - 1 ? patchView(source, send) : block(source, user, send)
+    const next = patch ? patchView(source, send) : block(source, user, send)
     next.source = source
     if (!existing) {
       out.append(next)
