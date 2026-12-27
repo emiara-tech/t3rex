@@ -1,14 +1,5 @@
 name: Exact Linux provider experiment
 on:
-  push:
-    branches: [expo-exact]
-    paths:
-      - 'upstream/*.patch'
-      - 'upstream/*.sh'
-      - 'upstream/versions.env'
-      - 'upstream/repro/**'
-      - 'scripts/linux-sdk.sh'
-      - '.github/workflows/exact-provider.yml'
   workflow_dispatch:
 
 permissions:

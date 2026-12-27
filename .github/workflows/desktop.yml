@@ -1,17 +1,8 @@
 name: Desktop
 on:
   push:
-    branches: [expo-exact]
-    paths-ignore:
-      - 'README.md'
-      - 'docs/*.md'
-      - 'upstream/*.md'
-      - 'upstream/*.patch'
-      - 'upstream/*.sh'
-      - 'upstream/repro/**'
-      - '.github/workflows/exact-provider.yml'
+    branches: [main, expo-exact]
   pull_request:
-    branches: [expo-exact]
   workflow_dispatch:
 
 permissions:
@@ -22,9 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["linux","macos-26"]' || '["linux"]') }}
+    # Set LINUX_RUNNER to ubuntu-24.04 to use GitHub-hosted runners.
+    runs-on: ${{ matrix.os == 'linux' && (vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || matrix.os }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 20 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_BUILD_JOBS: "3"
@@ -37,14 +29,32 @@ jobs:
           node-version: "26"
           package-manager-cache: false
       - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
-      - name: Linux native libraries and private display
+        with:
+          cache: true
+      - name: Cache Rust dependencies and core build
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.event_name == 'workflow_dispatch' && 'full' || 'checks' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'upstream/versions.env') }}
+      - name: Check shell scripts
         if: runner.os == 'Linux'
+        run: |
+          if ! command -v shellcheck >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          shellcheck --severity=warning -x scripts/*.sh upstream/*.sh packaging/linux/{postinst,prerm,t3rex-experimental}
+      - name: Linux native libraries and private display
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config rsync \
             libgtk-4-dev libwebkitgtk-6.0-dev dbus-x11 xvfb xdotool xauth xclip fonts-dejavu-core \
             desktop-file-utils openssh-server shellcheck
-          shellcheck --severity=warning -x scripts/*.sh packaging/linux/{postinst,prerm,t3rex-experimental}
           if [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) == 1 ]]; then
             # Let only the fixture app start WebKit's own sandbox on this runner.
             sudo apparmor_parser -r test/host/fixture.apparmor
@@ -58,33 +68,71 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
       - name: Run a temporary T3 server with a local ACP peer
+        if: github.event_name == 'workflow_dispatch'
         run: |
           cli=$(scripts/test-server.sh)
           echo "T3REX_CLI=$cli" >> "$GITHUB_ENV"
           T3REX_CLI="$cli" pnpm run test:integration
+      - name: Identify native toolchain
+        if: github.event_name == 'workflow_dispatch'
+        id: native
+        run: |
+          source upstream/versions.env
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            xcodebuild -version
+            xcrun --show-sdk-version
+          else
+            gcc --version
+            pkg-config --modversion gtk4 webkitgtk-6.0
+          fi > "$RUNNER_TEMP/native-versions"
+          echo "identity=${RUNNER_OS}-${RUNNER_ARCH}-${EXACT_REV}-$(shasum -a 256 "$RUNNER_TEMP/native-versions" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache Exact CLI and SDK
+        if: github.event_name == 'workflow_dispatch'
+        id: sdk
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .research/bin
+          key: exact-${{ steps.native.outputs.identity }}-${{ hashFiles('rust-toolchain.toml', 'scripts/setup-exact.sh', 'scripts/linux-sdk.sh') }}
+      - name: Cache Exact native modules and Apple archives
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            desktop/target/exact-linux/modules
+            dist/linux-host/target/exact-linux/modules
+            .research/exact/target/skelios
+            .research/exact/target/dev-macos/native
+          key: modules-${{ steps.native.outputs.identity }}-${{ hashFiles('rust-toolchain.toml', 'scripts/setup-exact.sh', 'scripts/linux-sdk.sh', 'desktop/**', 'upstream/*.patch', 'upstream/*.sh', 'scripts/build.sh', 'scripts/linux-rustc.sh', 'scripts/package.sh') }}
       - name: Build the Exact SDK and desktop
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXACT_CLI_CACHED: ${{ steps.sdk.outputs.cache-hit }}
         run: |
           scripts/setup-exact.sh
           pnpm build
       - name: Verify the staged service under process and storage failures
+        if: github.event_name == 'workflow_dispatch'
         run: pnpm run test:service
       - name: Drop and reconnect an isolated SSH channel
-        if: runner.os == 'Linux'
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: pnpm run test:remote
       - name: Exercise the native host and real workspace
+        if: github.event_name == 'workflow_dispatch'
         run: pnpm run test:desktop
       - name: Assemble and verify the release archives
+        if: github.event_name == 'workflow_dispatch'
         run: pnpm run package
       - name: Install the release in the disposable Ubuntu runner
-        if: runner.os == 'Linux'
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: |
           (cd dist/packages && sha256sum -c SHA256SUMS)
           sudo dpkg -i dist/packages/*.deb
           dpkg -V t3rex-experimental
       - name: Launch the unmodified release with a private home
+        if: github.event_name == 'workflow_dispatch'
         run: pnpm run test:package
       - name: Save experimental packages and checksums
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: T3Rex-${{ matrix.os }}-${{ github.sha }}
