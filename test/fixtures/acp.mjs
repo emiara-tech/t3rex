@@ -116,6 +116,8 @@ async function processMessage({ method, id, params = {}, result }) {
             await delay(115, null, { signal })
           }
           chunk('end-of-stream')
+        } else if (text.includes('fixture-unicode')) {
+          chunk('Malformed \ud800 followed by literal \\ud800 and 🌱')
         } else if (text.includes('fixture-vibe')) {
           chunk('**Vibe** local adapter response.')
         } else if (text.includes('check-options')) {

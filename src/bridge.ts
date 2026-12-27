@@ -3,6 +3,7 @@
 import { createInterface } from 'node:readline'
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { desktopJson } from './desktop.ts'
 import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
 import { inspectable, itemBody, preview } from './t3/detail.ts'
@@ -88,7 +89,7 @@ async function openConnection(readOnly = false) {
 }
 let browsing: Connection | undefined
 function emit(p: Pane, payload: object) {
-  if (panes.get(p.id) === p) process.stdout.write(JSON.stringify({ id: p.id, ...payload }) + '\n')
+  if (panes.get(p.id) === p) process.stdout.write(desktopJson({ id: p.id, ...payload }) + '\n')
 }
 function snapshot(p: Pane) {
   const c = p.client
@@ -503,13 +504,13 @@ async function route(m: Action) {
     const result = { kind: 'projects', ticket: m.ticket }
     try {
       const locations = await projectLocations()
-      process.stdout.write(JSON.stringify({ ...result, locations }) + '\n')
+      process.stdout.write(desktopJson({ ...result, locations }) + '\n')
     } catch (err) {
       const message =
         err instanceof ServerMissing
           ? 'T3 Code is offline. Open an agent pane to connect or start the server.'
           : 'Could not read T3 projects. Check the connection and try again.'
-      process.stdout.write(JSON.stringify({ ...result, message }) + '\n')
+      process.stdout.write(desktopJson({ ...result, message }) + '\n')
     }
     return
   }

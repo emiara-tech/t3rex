@@ -1,4 +1,5 @@
 import { createAgent } from './chat.js'
+import { desktopJson } from '../src/desktop.ts'
 import { createTerminal } from './terminal.js'
 import { el, icon, button } from './icons.js'
 import { panels } from './panels.js'
@@ -37,7 +38,7 @@ const send = (message) => {
     dialogs.busy(fatalMessage || 'Workspace disconnected.', reconnect)
     return false
   }
-  const line = JSON.stringify(message)
+  const line = desktopJson(message)
   // Allow both versions of a full, JSON-escaped draft. PTYs have a
   // separate 2 MB framing limit and can survive desktop app upgrades.
   const limit = message.op === 'input' || message.op === 'binary' ? 2000000 : 8 * 1024 * 1024

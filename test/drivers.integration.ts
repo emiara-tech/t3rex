@@ -247,5 +247,24 @@ test(
       assert.deepEqual(fresh.rows, current.rows)
       assert.deepEqual(fresh.providers, current.providers)
     })
+    await t.test('a malformed provider character cannot drop a conversation frame', async () => {
+      const id = paneIds[2]
+      const thread = [...t3.directory.threads.values()].find(
+        (v) => v.modelSelection.instanceId === instanceId,
+      )!
+      assert.ok(threads.has(thread.id))
+      const start = service.events.length
+      await t3.send(thread, 'fixture-unicode')
+      await service.agent(id, (m) => m.kind === 'state' && !m.working && (m.changes ?? 0) >= 3, start)
+      const snapshot = await service.agent(
+        id,
+        (m) => !!m.frame && !m.base && !!m.rows?.some((r) => r.text?.includes('Malformed')),
+        service.send({ op: 'action', id, data: { kind: 'stream' } }),
+      )
+      assert.equal(
+        snapshot.rows?.find((r) => r.text?.includes('Malformed'))?.text,
+        'Malformed \ufffd followed by literal \\ud800 and 🌱',
+      )
+    })
   },
 )

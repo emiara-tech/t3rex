@@ -33,7 +33,15 @@ function difference(before: DisplayRow[], after: DisplayRow[]): Change | undefin
   const next = insert[0]
   // The first changed row is usually a growing assistant message. Retain
   // its text prefix and transmit all its other fields, including final status.
-  if (remove && previous?.text && next?.id === previous.id && next.text?.startsWith(previous.text)) {
+  // If a chunk ended with half of a character, the desktop saw a replacement
+  // character. Send the repaired row whole when the next chunk completes it.
+  if (
+    remove &&
+    previous?.text &&
+    next?.id === previous.id &&
+    previous.text.isWellFormed() &&
+    next.text?.startsWith(previous.text)
+  ) {
     insert[0] = { ...next, text: next.text.slice(previous.text.length) }
     return { start, remove, insert, prefixLength: previous.text.length }
   }

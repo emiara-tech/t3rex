@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { desktopJson } from '../src/desktop.ts'
 import { decodeFrame, FrameEncoder, type Contents, type Decoded, type Frame } from '../src/t3/frames.ts'
 
-const transport = (f: Frame): Frame => JSON.parse(JSON.stringify(f))
+const transport = (f: Frame): Frame => JSON.parse(desktopJson(f))
 const history = [{ title: 'Example' }]
 const providers = [{ label: 'Local fixture', model: 'chosen' }]
 const full = {
@@ -13,6 +14,34 @@ const full = {
   providers,
   history,
 }
+
+test('unpaired code units are replaced without changing literal JSON or backslashes', () => {
+  for (let count = 0; count < 10; count++) {
+    const slashes = '\\'.repeat(count)
+    for (const value of ['\udfff', '\ud800', 'ud800', '🌱', '\ud800\ud800\udfff', '"\\ud800\n']) {
+      const input = slashes + value
+      const cleaned = input.toWellFormed()
+      const result = JSON.parse(desktopJson({ [input]: [input] }))
+      assert.deepEqual(result, { [cleaned]: [cleaned] })
+    }
+  }
+})
+
+test('an emoji split between provider chunks is repaired on the next incremental update', () => {
+  const encoder = new FrameEncoder()
+  const update = (text: string) =>
+    transport(
+      encoder.encode(text.length.toString(), {
+        ...full,
+        rows: [{ id: 'answer', text }],
+      }),
+    )
+  const before = decodeFrame(undefined, update('A\ud83c'))!
+  assert.equal(before.rows[0].text, 'A\ufffd')
+  const after = decodeFrame(before, update('A🌱'))!
+  assert.equal(after.rows[0].text, 'A🌱')
+  assert.equal(decodeFrame(after, update('A🌱!'))!.rows[0].text, 'A🌱!')
+})
 
 test('a stream keeps the same history rows, appends text and recovers from lost and reordered updates', () => {
   const writer = new FrameEncoder()
