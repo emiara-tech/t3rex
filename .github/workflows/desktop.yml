@@ -101,8 +101,8 @@ jobs:
             desktop/target/exact-linux/modules
             dist/linux-host/target/exact-linux/modules
             .research/exact/target/skelios
-            desktop/.exact/ios-cache
-          key: modules-${{ steps.native.outputs.identity }}-${{ hashFiles('rust-toolchain.toml', 'scripts/setup-exact.sh', 'scripts/linux-sdk.sh', 'desktop/**', 'scripts/build.sh', 'scripts/linux-rustc.sh', 'scripts/package.sh') }}
+            .research/exact/target/dev-macos/native
+          key: modules-${{ steps.native.outputs.identity }}-${{ hashFiles('rust-toolchain.toml', 'scripts/setup-exact.sh', 'scripts/linux-sdk.sh', 'desktop/**', 'upstream/*.patch', 'upstream/*.sh', 'scripts/build.sh', 'scripts/linux-rustc.sh', 'scripts/package.sh') }}
       - name: Build the Exact SDK and desktop
         if: github.event_name == 'workflow_dispatch'
         env:
