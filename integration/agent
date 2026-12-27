@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// This helper only prepares a draft. It has no T3 credentials and cannot submit.
+const fs=process.getBuiltinModule('node:fs'),crypto=process.getBuiltinModule('node:crypto')
+const {T3REX_INBOX:dir,T3REX_PANE:pane}=process.env
+const args=process.argv.slice(2)
+if(!dir||!pane||args[0]==='--help'){
+ console.log('In a T3Rex shell, use agent [--split | --below | --here] [prompt] or pipe output into agent. Review and send in the new pane.')
+ process.exit(dir&&pane?0:1)
+}
+const place=['--split','--below','--here'].includes(args[0])?args.shift().slice(2):'tab'
+const folder=process.cwd()
+const parts=[]
+if(args.length)parts.push(args.join(' '))
+if(!process.stdin.isTTY){
+ const buf=Buffer.alloc(65537)
+ let offset=0
+ while(offset<buf.length){
+  const n=fs.readSync(0,buf,offset,buf.length-offset)
+  if(!n)break
+  offset+=n
+ }
+ if(offset>65536){console.error('The selection exceeds 64 KiB. Filter it before sending to a draft.');process.exit(1)}
+ if(offset)parts.push(buf.toString('utf8',0,offset).trimEnd())
+}
+const path=dir+'/'+crypto.randomUUID()
+fs.writeFileSync(path,JSON.stringify({pane,folder,place,text:parts.join('\n\n')}),{mode:0o600,flag:'wx'})
+fs.renameSync(path,path+'.json')

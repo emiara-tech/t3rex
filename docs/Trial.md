@@ -1,21 +1,33 @@
-# Prototype trial
+# Trial notes for the agent-pane prototype
 
-**Recommendation to try first — Workspace.** It kept my command output and the graphical thread visible together while I changed directories, split the shell and sent a message. Companion is the control for judging how much Rex's own terminal and session handling matter.
+The previous comparison used a fixed shell and the entire T3 client, or a second Mac window beside Rex. Its source is preserved in local commit `eff4b06`. The new prototype replaces both layouts with independently movable shell and agent panes.
 
-## What ran
+## What to try
 
-On an Apple silicon Mac I ran both AppKit windows against an isolated T3 Code nightly server with a deterministic local ACP provider. It used a real Git folder with a space in the name. I opened a thread from the folder, checked that WebKit rendered the Markdown table and code block, entered text through the native window and submitted it in T3's composer. The initial response count went from one to two in Workspace. Companion opened the same conversation with both replies and received the third. No external model was needed.
+From the agent tab, press ⌘D. In the new terminal, run `git status --short | agent --here`. The output should appear in the neighboring draft. Add your question and choose a provider. Send only when ready. While a response streams, press Ctrl+B then Z in the agent to zoom it. Repeat to restore the layout. Use ⇧⌘M to move it into its own tab and the Pane menu to join it back into the previous tab.
 
-In Workspace I ran Git and arithmetic in the shell and read the result from its terminal buffer. A split followed a directory change into `.git`. Opening a shell from the thread returned to the project root. After fixing a resizing issue I verified that hiding the terminal grew the web view from 947 to 1,580 points in a 1,580-point window.
+The main design question is whether you can stay in one session through the whole loop of investigating a change, having an agent work on it, then checking the result yourself. The best next test is a real change in a familiar project with two providers active at once.
 
-In Companion I created a shell through Rex and checked its foreground working directory with Rex's process API. It matched the test thread. The separate window still needs macOS tiling to keep the terminal visible alongside it.
+## What ran locally
 
-Finally I checked the signed app bundles, reloaded the two actions in Rex and launched each from a local project. Both connected to the installed T3 server. The Workspace shell opened in the source pane's folder.
+- **Rex behavior.** In a temporary Rex session I created a 40/60 split, split the first pane again, zoomed the second and swapped pane positions. I checked the returned geometry, block identifiers and focus. The temporary session was then removed.
+- **Native application.** A test-only Swift entry point opened AppKit, a live terminal and a WebKit agent panel. The test piped shell text into a draft, submitted it to an isolated T3 server, moved the live chat between split and tab layouts, followed a directory change, reused an existing draft, declined a provider permission request, resumed another thread and detached and reattached a shell with a live environment variable. It exercised the prefix shortcuts from both kinds of pane.
+- **Markdown.** The test checked the live document for a table, highlighted code, TeX, task checkboxes, a file link, a local inline image and a highlighted diff. Text selected in a code block remained selected when the next chunk appended a list.
+- **T3 adapter.** Tests used deterministic ACP peers and the installed T3 server. They covered streaming, history, approvals, stopping, model changes, forking, steering, queueing, delegated work, worktree preparation and read-only access.
+- **Real installation.** The installed Rex action launched the signed local app and passed the correct checkout. A read-only query confirmed the configured providers. I did not submit test prompts to real accounts.
 
-## Things to judge before implementation
+## Reproduce
 
-- Does switching projects feel natural when the T3 sidebar, terminal folder and active tab can move independently?
-- How much horizontal space does T3's sidebar take on the screen you normally use? Try collapsing it.
-- Are persistent Rex shells important enough to keep the second window?
+With the prerequisites in the README, run the following from this checkout. The native test opens a temporary Mac window. The integration tests create isolated T3 homes and do not require paid provider credentials.
 
-The trial did not measure interactive use with real Claude, Codex or Vibe accounts, long-running orchestration, remote machines, shell recovery, or compatibility with future upstream releases.
+```sh
+npm ci
+npm run typecheck
+npm test
+npm run test:integration
+swift test -c release
+integration/package.sh
+npm run test:native
+```
+
+The trial does not establish parity with Rex or T3 Code. Long-lived multi-provider use, remote sessions, model-specific permission forms, and restoration across an OS restart remain unverified.

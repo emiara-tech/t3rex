@@ -1,0 +1,34 @@
+{
+  "name": "t3rex",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Native macOS sessions with terminal and T3 agent panes",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "node integration/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "test:integration": "node --test test/server.integration.ts",
+    "test:native": "node test/native/trial.ts"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.2",
+    "highlight.js": "^11.13.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emiara-tech/t3rex.git"
+  }
+}

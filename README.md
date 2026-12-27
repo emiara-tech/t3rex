@@ -1,33 +1,55 @@
-# T3Rex · macOS prototypes
+# T3Rex
 
-Two ways to work in a local project with the graphical T3 Code client. Keep T3 Code open and start from a local Rex terminal in a project T3 knows.
+A macOS prototype for working with shells and graphical agents in the same session. Each tab can contain one terminal, one agent, or any arrangement of both. T3 Code runs the agents and keeps their threads. The host, session switcher, tab strip and pane layout are native AppKit.
 
-| In Rex | Experience |
-| --- | --- |
-| Ctrl+B, then Shift+T | **Workspace** opens a native window with a local SwiftTerm shell on the left and T3 Code on the right. Drag the divider. |
-| Ctrl+B, then T | **Companion** opens T3 Code in a separate window. Tile it alongside Rex and keep using Rex for shells and splits. |
+## Try it
 
-Both actions are also in Rex's command palette. Launching directly from Finder prompts for a folder. The Companion action that creates a Rex tab needs a source pane, so launch it from Rex to try that feature.
+Keep T3 Code and its local server running. Open T3Rex and press ⌘O to select a project. From Rex, use Ctrl+B then G with the optional action in `integration/rex.lua`. That opens the project in the separate T3Rex app with an agent tab selected.
 
-## Try the same task in both
+In a **T3Rex shell**, try the following.
 
-1. Open an existing T3 project from a shell. Check the selected thread and path before sending anything. Use the clock menu to pick another recent thread for the folder. If nothing matches, choose the project in T3.
-2. Ask for a short explanation of a change, then inspect `git diff` yourself. Compare how often you have to move your attention, switch windows or resize a pane.
-3. Select another thread in T3. Press ⌘K to open a shell in its folder. Your original shell stays put. In Workspace, try `cd` and ⌘D to split at the new location.
-4. Try a long Markdown reply. Press ⌘J in Workspace to give it the whole window, then press it again to return. Compare with a tiled Companion window.
+```sh
+git status --short | agent --split "What should I review first?"
+git diff --stat | agent --here
+```
 
-⌘1 focuses the shell or returns to Rex. ⌘2 focuses T3. ⌘D and ⇧⌘D split the active Workspace shell right and below. ⌘T opens a tab. ⌘O picks another folder. ⌘R reconnects after a backend restart. Closing Workspace ends its local shells. T3 owns thread persistence.
+The first command opens an agent beside the shell. The second adds more context to the unsent draft in the same tab. Inspect the prompt, provider, permissions and checkout before sending. `agent` opens its own tab. `--below` splits vertically. `--here` uses the sole neighboring agent in this tab or creates a new split when there is no unambiguous destination. The helper accepts up to 64 KiB of piped text. Only pipe output you intend to share.
 
-## Scope and dependencies
+Select text in the terminal and press ⇧⌘A to put it into a draft. Hold Shift while dragging if the application in the terminal captures mouse events. In an agent, click **Shell** to get a terminal in that thread's checkout. Use **History** to resume a thread without losing your current draft.
 
-Both apps use AppKit and WKWebView. The UI comes from your running T3 server. We reviewed [T3 Code source at the tested revision](https://github.com/pingdotgg/t3code/tree/fcd16695803e5bb7db445c473d8d0c1bb737a81e). Folder matching and session pairing rely on its local runtime file, CLI, browser session API, thread URLs and orchestration protocol v2. Upstream changes can break these assumptions. Rex is accessed through its Lua actions and CLI. Neither upstream app is patched.
+| Action | Mac | Ctrl+B, then |
+| --- | --- | --- |
+| Terminal tab | ⌘T | E |
+| Agent tab | ⇧⌘T | T |
+| Split with an agent | Pane menu | A |
+| Terminal right or below | ⌘D or ⇧⌘D | Shift+minus or minus |
+| Directional focus | ⌘[ or ⌘] cycles panes | H J K L |
+| Resize | Drag the divider | Shift+H J K L |
+| Zoom or restore | ⌘Return | Z |
+| Lift a pane into a tab | ⇧⌘M | M |
+| Open session | ⌘O | Ctrl+C |
+| Switch session | ⌘S | W |
 
-The apps request T3 session permissions for viewing and operating orchestration and terminals, and reading files. They store the session in WebKit. Agents use the permissions and providers configured in T3. Use trusted projects. Provider availability, native desktop integrations and remote workflows may differ from T3 desktop. Workspace has local shells only. It does not reproduce Rex session persistence or every Rex key binding.
+The Pane menu also swaps sides and moves a pane into the previous tab. ⌘1 through ⌘9 select tabs. Ctrl+B then R enters repeat mode. Escape exits. Close a pane with ⌘W. Closing the Mac window hides it. Quit with ⌘Q.
 
-## Build and remove
+## Build
 
-With Xcode and Swift 6.2 or newer, run `swift test -c release` and `integration/package.sh`. Copy the two ad hoc signed apps from `dist` to `~/Applications`. Install the T3 CLI from T3 Code. For Rex, append `integration/rex.lua` once to `~/.config/rex/init.lua` after checking for binding conflicts, then use `rex config check` and `rex config reload`.
+Use macOS 14 or later with Xcode, Swift 6.2+, Node 22.18+ in a Homebrew prefix and T3's installed CLI. Install tmux for process persistence. The prototype starts it under its own socket and config. If tmux is absent, terminal processes end on quit.
 
-To remove, quit the apps, delete their bundles and remove just the marked t3rex prototype section from the Rex configuration. Reload Rex and revoke the prototype sessions in T3.
+```sh
+npm ci
+integration/package.sh
+ditto dist/T3Rex.app "$HOME/Applications/T3Rex.app"
+open -a "$HOME/Applications/T3Rex.app" "$PWD"
+```
 
-MIT for this project's original code. See LICENSE and docs for third-party notices. SwiftTerm is MIT licensed. Rex is separately installed and its code and assets are not distributed here. Unofficial project.
+To add the optional launcher, append `integration/rex.lua` once to `~/.config/rex/init.lua` after checking for key conflicts. Validate and reload with `rex config check` and `rex config reload`. To remove the launcher, delete only the marked agent sessions block and reload.
+
+## Prototype boundaries
+
+- The frontend implements local sessions. It does not attach to a live Rex PTY or load Rex code. Remote hosts, full Lua compatibility and floating layers are outside this prototype.
+- The new agent uses the current T3 project or known worktree, even if desktop settings normally create a fresh worktree. A new project requires explicit registration. T3 controls model availability and agent permissions. Check the visible runtime mode before submitting.
+- Session metadata, including tab titles, paths, and thread IDs, is kept in `~/Library/Application Support/T3Rex`. Unsent drafts live in memory after the local handoff file is consumed. Quit discards drafts after confirmation. T3 owns sent messages. A detached terminal can survive app quit, but not a machine restart.
+- A project link reveals a local file in Finder. Markdown images inside the checkout are supported for PNG, JPEG, GIF and WebP up to 8 MiB. External pictures are links. Full desktop media previews, Mermaid, attachments and private provider forms still require T3 Code.
+
+See [architecture and upstream notes](docs/Architecture.md) and [trial results](docs/Trial.md). This is an unofficial prototype. Original code is MIT licensed. Third-party licenses are preserved separately.
