@@ -1,0 +1,26 @@
+# scripts/arch.sh sets the version and generates the checksum list from the
+# verified release and this checkout's desktop entry, icon and license.
+pkgname=t3rex-experimental
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Expo Exact terminal and T3 agent workspace (experimental)'
+arch=('x86_64')
+url='https://github.com/emiara-tech/t3rex'
+license=('MIT')
+depends=(glibc gcc-libs gtk4 webkitgtk-6.0 fontconfig pango cairo glib2
+         gdk-pixbuf2 graphene git xdg-utils)
+optdepends=('openssh: remote workspaces' 'ttf-dejavu: monospace font')
+options=('!strip' '!debug')
+source=('desktop.tar.gz' 'tech.emiara.t3rex.exact.desktop' 'icon.svg' 'LICENSE')
+
+package() {
+  local id=tech.emiara.t3rex.exact
+  install -d "$pkgdir/usr/bin" "$pkgdir/usr/lib/$pkgname"
+  cp -a T3RexExperimental/. "$pkgdir/usr/lib/$pkgname/"
+  ln -s "../lib/$pkgname/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  ln -s "../lib/$pkgname/bin/t3rex-core" "$pkgdir/usr/bin/t3rex-core"
+  install -Dm644 "$id.desktop" "$pkgdir/usr/share/applications/$id.desktop"
+  install -Dm644 icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 T3RexExperimental/assets/Notices.txt "$pkgdir/usr/share/licenses/$pkgname/Notices.txt"
+}

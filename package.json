@@ -12,6 +12,7 @@
     "build": "bash scripts/build.sh",
     "icon": "node scripts/icon.mjs",
     "package": "bash scripts/package.sh",
+    "package:arch": "bash scripts/arch.sh",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:integration": "node --test test/server.integration.ts",

@@ -34,6 +34,7 @@ Edit or cancel your queued messages in the pane. **Send now** asks T3 to steer w
 Use the artifacts from a successful [Desktop branch run](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml?query=branch%3Aexpo-exact) or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
 
 - **Ubuntu 24.04 amd64** · In the directory with the checksums and packages, run `sha256sum -c SHA256SUMS` and install the matching `.deb` with `sudo apt install ./T3Rex-*-ubuntu-24.04-amd64.deb`. Open T3Rex Experimental from the menu or run `t3rex-experimental "$PWD"`. The package supplies an AppArmor profile for the installed WebKit host. The sandbox stays enabled.
+- **Arch Linux and Omarchy x86-64** · In the Arch package directory, run `sha256sum -c SHA256SUMS` and install the verified package with `sudo pacman -U ./t3rex-experimental-*.pkg.tar.zst`. Pacman resolves the GTK and WebKitGTK dependencies. The launcher and SSH helper are on PATH.
 - **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental "$PWD"`. Keep the directory together. This needs compatible glibc, GTK 4, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.
 - **Apple silicon** · For a local build, run `shasum -a 256 -c SHA256SUMS` in `dist/packages` and open the unzipped application. The experimental app is ad hoc signed. Downloaded archives lack Developer ID signing and notarization, so Gatekeeper can block them. Build locally to try it.
 
@@ -62,6 +63,8 @@ T3REX_OPEN="$PWD" dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
 ```
 
 Run `pnpm run package` to rebuild in release mode and write archives and SHA-256 checksums to `dist/packages`. The Ubuntu package also requires `dpkg-deb` and `xz-utils`. The intermediate host built by Exact alone omits the workspace service and assets. Distribute only the assembled packages.
+
+On x86-64 Linux, `pnpm run package:arch` converts the verified portable archive into a pacman package in `dist/packages/arch`. It requires Docker for the pinned Arch builder. To use a release from another build machine, pass the directory containing its tarball and checksums as the last argument. Build from a matching checkout and a trusted archive.
 
 ## Working in a session
 

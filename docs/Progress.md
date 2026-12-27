@@ -95,3 +95,8 @@ The v0.2 Mac prototype remains at [957d64c](https://github.com/emiara-tech/t3rex
 
 - The History panel searches the full active T3 directory for a checkout in pages of 40. The two Linux desktop trials searched beyond 100 conversations, resumed the original pane and checked its draft. Directory tests cover pinned conversations, worktree boundaries and separate projects.
 - The long reply trial now waits for the corresponding Git checkpoint. T3 can publish it after the provider stops. The final incremental transcript matched a fresh snapshot with both CLI versions. Ubuntu passed the 15 service and provider checks. Omarchy passed all 27 TypeScript tests.
+
+## Fifteenth checkpoint · Arch Linux distribution
+
+- Converted the verified Ubuntu-built x86-64 archive to a native Arch package twice. Both checksums matched. The builder rejected a damaged archive. An isolated Arch system installed, removed and reinstalled the package. Pacman verified all 30 entries, the desktop entry validated and the host's libraries resolved.
+- Ran the installed files in a private mount namespace on Omarchy with WebKitGTK 6 and Xvfb. The unmodified application opened a project, accepted piped context, preserved the edited draft without submitting it and opened another shell from the keyboard. No host packages or user configuration changed.
