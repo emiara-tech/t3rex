@@ -21,6 +21,10 @@ Configure Codex, Claude or Mistral Vibe in T3 Code. Vibe uses T3's ACP Registry 
 
 Use **Options** to refresh the model list in the current checkout. The permission picker shows the modes supported by the selected provider. Review permission requests in the conversation. Project-wide approval rules and private requests require the original T3 Code client.
 
+During a turn, **Return** queues the next message. **Steer** sends the draft to the running turn. **Delegate** gives the draft to a child agent in the same checkout. Open the child's status button to follow its conversation. The parent stays open.
+
+Edit or cancel your queued messages in the pane. **Send now** asks T3 to steer with that queued message and can interrupt active work. **Stop** also stops delegated work. Use **Start** to release a paused message after the turn ends. **Changes** opens the conversation's checkpoint diff. **Fork** opens a new thread with the original history and a fresh composer.
+
 ## Try a package
 
 Use the artifacts from a successful [Desktop branch run](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml?query=branch%3Aexpo-exact) or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.

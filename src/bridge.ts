@@ -1,6 +1,7 @@
 // One process per app, one authenticated T3 connection, independent thread subscriptions.
 // Only the native host may open/close a pane or choose the folder.
 import { createInterface } from 'node:readline'
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
@@ -35,6 +36,8 @@ type Action = {
   runtime: Runtime
   nonce: string
   item: string
+  target?: string
+  revision?: string
 }
 type Pane = {
   id: string
@@ -49,6 +52,10 @@ type Pane = {
   busy?: boolean
 }
 const panes = new Map<string, Pane>()
+const revision = (text?: string) =>
+  createHash('sha256')
+    .update(text ?? '')
+    .digest('hex')
 let live: T3 | undefined,
   socket: Connection | undefined,
   connecting = false,
@@ -173,6 +180,7 @@ function snapshot(p: Pane) {
       settingsRequired: row.options?.some((o) => o.scope === 'project'),
     }
   })
+  const active = v?.activeRun
   emit(p, {
     kind: 'state',
     path,
@@ -186,6 +194,9 @@ function snapshot(p: Pane) {
     status: t ? status(t) : p.thread ? 'Loading' : 'Draft',
     thread: p.thread ?? null,
     working: isWorking(t),
+    active: active && active.id === t?.activeRunId ? active.id : undefined,
+    canStartQueued: !!t && !active && !t.activeRunId && !!v?.loaded,
+    background: !!(t?.runningSubagentCount || t?.pendingBackgroundTasks?.length),
     ready: !p.thread || !!(t && v?.loaded),
     providers,
     history,
@@ -197,11 +208,20 @@ function snapshot(p: Pane) {
     older: !!(v?.cursor || v?.gap),
     version: socket?.server.version,
     changes: v?.turnCount ?? 0,
-    queued: v?.queued.map((run) => ({ id: run.id, text: v.queuedText(run) })),
+    queued: v?.queued.map((run) => ({
+      id: run.id,
+      text: v.queuedText(run),
+      revision: revision(v.queuedText(run)),
+      manual: v.queuedUserMessage(run),
+      held: run.queueHeld,
+      steering: !!run.steerWhenReadyRunId,
+      canSteer: !run.freshContext && run.outputSchema === undefined && !run.steerWhenReadyRunId,
+      model: run.modelSelection.model,
+    })),
     tasks: [...(v?.tasks.values() ?? [])].map((x) => ({
       id: x.childThreadId,
       title: x.title || x.prompt,
-      status: x.status,
+      status: x.parked && x.status === 'idle' ? 'waiting' : x.status,
       progress: x.progress,
       result: x.result?.slice(0, 2000),
     })),
@@ -273,12 +293,14 @@ async function action(p: Pane, m: Action) {
     throw Error('The active conversation changed. Try again.')
   const accepting = m.kind === 'approve' && m.decision?.startsWith('accept')
   const delivering = ['send', 'steer', 'delegate'].includes(m.kind)
+  const releasing = ['promoteQueued', 'startQueued'].includes(m.kind)
   const configuring = ['model', 'mode', 'runtime'].includes(m.kind)
   if (
     accepting ||
     delivering ||
+    releasing ||
     configuring ||
-    ['register', 'catalog', 'fork', 'editQueued', 'interruptQueue', 'answer'].includes(m.kind)
+    ['register', 'catalog', 'fork', 'editQueued', 'answer'].includes(m.kind)
   ) {
     if (path !== m.checkout) throw Error('The checkout changed. Review the destination first.')
     const target = checkFolder(p.target, path)
@@ -293,7 +315,7 @@ async function action(p: Pane, m: Action) {
     await c.addProject(p.folder)
     return
   }
-  if (m.kind === 'catalog' || configuring || delivering) {
+  if (m.kind === 'catalog' || configuring || delivering || releasing) {
     if (!project) throw Error('Add this folder to T3 first.')
     const provider = c.directory
       .providers(project.id, path)
@@ -303,7 +325,7 @@ async function action(p: Pane, m: Action) {
     if (!available(provider)) throw Error('Choose an available provider and model.')
     if (
       t &&
-      delivering &&
+      (delivering || releasing) &&
       (t.runtimeMode !== m.runtime ||
         t.interactionMode !== m.interaction ||
         t.modelSelection.instanceId !== m.selection.instanceId ||
@@ -332,6 +354,13 @@ async function action(p: Pane, m: Action) {
     }
   }
   if (!t || !c.timeline?.loaded) throw Error('Waiting for this thread to load.')
+  if (['steer', 'delegate', 'stop', 'promoteQueued', 'startQueued'].includes(m.kind)) {
+    const active = c.timeline.activeRun?.id
+    if (active !== m.target || (t.activeRunId ?? undefined) !== m.target)
+      throw Error('The active turn changed. Review it before trying again.')
+    if (m.kind === 'startQueued' ? !!active : !active && m.kind !== 'stop')
+      throw Error('This action is unavailable for the current turn.')
+  }
   switch (m.kind) {
     case 'send':
     case 'steer':
@@ -368,12 +397,17 @@ async function action(p: Pane, m: Action) {
       break
     }
     case 'editQueued':
-    case 'interruptQueue':
+    case 'promoteQueued':
+    case 'startQueued':
     case 'removeQueued': {
       const run = c.timeline.queued.find((x) => x.id === m.item)
-      if (!run) throw Error('That message is no longer queued.')
+      if (!run || !c.timeline.queuedUserMessage(run))
+        throw Error('That message is no longer available to manage.')
+      if (revision(c.timeline.queuedText(run)) !== m.revision)
+        throw Error('That queued message changed. Review it before trying again.')
       if (m.kind === 'removeQueued') await c.cancelQueue(t.id, run.id)
       else if (m.kind === 'editQueued') await c.editQueue(t.id, run.id, m.text)
+      else if (m.kind === 'promoteQueued') await c.promoteQueue(t.id, run.id, m.target!)
       else await c.startQueue(t.id, run.id)
       break
     }

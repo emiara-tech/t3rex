@@ -343,6 +343,7 @@ test(
     await stageReached('stream')
     if (!mac) xdo('key', 'ctrl+b', 's')
     await stageReached('swapped')
+    await writeFile(join(cwd, 'example.txt'), 'change during stream\n')
     await writeFile(join(root, 'resume-stream'), 'ready')
     await stageReached('sanitized')
     const prompt = await stageReached('selection')
@@ -358,14 +359,28 @@ test(
       })
       xdo(...at(prompt), 'click', '1')
     }
+    await stageReached('changes')
     const approval = await stageReached('approval')
     await snap('approval')
     if (!mac) xdo(...at(approval), 'click', '1')
+    await stageReached('editing')
+    const originalId = (await panes()).find((p) => p.thread)?.thread
+    assert.ok(originalId)
+    t3.open(originalId)
+    await until('queue visible to second client', () => t3.timeline?.queued.length === 1)
+    const other = t3.timeline!.queued[0]
+    assert.equal(t3.timeline!.queuedText(other), 'edit this')
+    await t3.rename(originalId, 'Queue review fixture')
+    await t3.editQueue(originalId, other.id, 'revised elsewhere')
+    await stageReached('promoted')
+    await stageReached('resumed')
+    await stageReached('delegated')
     await stageReached('checkout')
     await stageReached('interrupt')
     await stageReached('reconnected')
     await stageReached('codex')
     await stageReached('claude')
+    await stageReached('history')
     await stageReached('done')
     const list = await panes()
     assert.equal(list.filter((p) => p.kind === 'shell' && p.started).length, 2)
@@ -379,7 +394,14 @@ test(
     const selected = t3.directory.threads.get(agent.thread)?.modelSelection.options
     assert.ok(selected?.some((o) => o.id === 'effort' && o.value === 'high'))
     assert.ok(selected?.some((o) => o.id === 'compact' && o.value === true))
-    assert.equal(t3.directory.threads.size, 3)
+    assert.equal(t3.directory.threads.size, 5)
+    assert.deepEqual(
+      [...t3.directory.threads.values()]
+        .filter((t) => t.lineage?.parentThreadId === agent.thread)
+        .map((t) => t.lineage?.relationshipToParent)
+        .sort(),
+      ['fork', 'subagent'],
+    )
     const methods = await readFile(witness, 'utf8')
     assert.ok(methods.includes('codex turn/start') && methods.includes('claude user'))
     assert.equal((await readFile(join(root, 'shell-starts'), 'utf8')).trim().split('\n').length, 2)

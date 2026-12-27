@@ -240,6 +240,15 @@
         reply.textContent.includes('Public link')
       )
     })
+    await until('tracked checkpoint', () => !find('#diff').hidden && !find('#diff').disabled)
+    find('#diff').click()
+    await until('checkpoint diff', () =>
+      document.querySelector('.full-diff .add')?.textContent.includes('+change during stream'),
+    )
+    if (!document.querySelector('.full-diff .del')?.textContent.includes('-piped-context'))
+      throw Error('Wrong checkout diff baseline')
+    report('changes')
+    key('Escape')
     input('check-approval')
     const prompt = find('#prompt')
     prompt.dispatchEvent(
@@ -257,6 +266,105 @@
     )
     await until('idle after approval', () => !find('#activity').textContent)
     if (!find('#review').hidden) throw Error('Stale approval')
+    const submit = async (text, action = 'send') => {
+      input(text)
+      await until(action + ' enabled', () => !find('#' + action).disabled)
+      find('#' + action).click()
+      await until(action + ' delivered', () => !find('#prompt').value)
+    }
+    const startTurn = async () => {
+      const count = root.querySelectorAll('article.answer').length
+      await submit('hold-open')
+      await until(
+        'active turn',
+        () =>
+          !find('#stop').hidden &&
+          !find('#stop').disabled &&
+          root.querySelectorAll('article.answer').length > count,
+      )
+    }
+    const queued = (text) =>
+      [...root.querySelectorAll('#queue button')].find((b) => b.textContent === text && !b.disabled)
+    const stop = async () => {
+      await until('stop available', () => !find('#stop').hidden && !find('#stop').disabled)
+      find('#stop').click()
+      document.querySelector('.panel button.danger').click()
+      await until('stopped', () => find('#stop').hidden)
+    }
+    await startTurn()
+    await submit('edit this')
+    await until('editable queue', () => queued('Edit'))
+    queued('Edit').click()
+    const queueEditor = document.querySelector('.panel textarea')
+    if (queueEditor.value !== 'edit this') throw Error('Wrong queued message')
+    report('editing')
+    await until('another client changed the queue', () =>
+      find('#queue').textContent.includes('revised elsewhere'),
+    )
+    queueEditor.value = 'discard the other change'
+    document.querySelector('.panel button.primary').click()
+    await until(
+      'stale edit rejected',
+      () => !find('#notice').hidden && find('#notice').textContent.includes('queued message changed'),
+    )
+    if (!find('#queue').textContent.includes('revised elsewhere'))
+      throw Error('Stale edit overwrote newer text')
+    queued('Edit').click()
+    const revised = document.querySelector('.panel textarea')
+    if (revised.value !== 'revised elsewhere') throw Error('Newer queued message lost')
+    revised.value = 'updated in the queue'
+    document.querySelector('.panel button.primary').click()
+    await until(
+      'queue updated',
+      () => find('#queue').textContent.includes(revised.value) && queued('Cancel'),
+    )
+    queued('Cancel').click()
+    await until('queue canceled', () => find('#queue').hidden)
+    await submit('short-reply send now')
+    await until('queue promotion', () => queued('Send now'))
+    queued('Send now').click()
+    document.querySelector('.panel button.primary').click()
+    await until(
+      'steered from queue',
+      () =>
+        find('#queue').hidden &&
+        !find('#activity').textContent &&
+        find('#rows').textContent.includes('short-reply send now'),
+    )
+    const userRows = () => [...root.querySelectorAll('article.user')].map((row) => row.textContent)
+    if (
+      userRows().filter((text) => text.includes('short-reply send now')).length !== 1 ||
+      userRows().some((text) => text.includes('updated in the queue'))
+    )
+      throw Error('Canceled or duplicate queued message in transcript')
+    report('promoted')
+    await startTurn()
+    await submit('short-reply resume this')
+    await until('queued before interrupt', () => queued('Edit'))
+    await stop()
+    await until('queue paused', () => queued('Start'))
+    queued('Start').click()
+    await until(
+      'started after stop',
+      () =>
+        find('#queue').hidden &&
+        !find('#activity').textContent &&
+        userRows().some((text) => text.includes('short-reply resume this')),
+    )
+    report('resumed')
+    await startTurn()
+    await submit('Exercise the fixture', 'delegate')
+    await until('completed child', () => find('#tasks button')?.textContent.includes('completed'))
+    find('#tasks button').click()
+    await until(
+      'child conversation',
+      () => agent() !== root && find('article.answer strong')?.textContent === 'Both clients',
+    )
+    prefix('b')
+    await until('parent conversation', () => agent() === root)
+    if (!find('#stop').hidden) await stop()
+    await until('settled parent', () => !find('#activity').textContent)
+    report('delegated')
     find('#shell').click()
     await until(
       'additional terminal',
@@ -314,6 +422,25 @@
     await until('previous tab', () => find('article.answer strong')?.textContent === 'Codex')
     prefix('b')
     await until('original tab', () => agent() === root && find('#prompt').value === 'Saved, unsent ✓')
+    find('#fork').click()
+    await until(
+      'fork history',
+      () => agent() !== root && find('#rows')?.textContent.includes('Permission response was allow.'),
+    )
+    if (find('#prompt').value) throw Error('Fork inherited an unsent draft')
+    find('#recent').click()
+    find('#find').value = 'Queue review fixture'
+    find('#find').dispatchEvent(new Event('input'))
+    await until(
+      'searchable original',
+      () => find('#matches button span')?.textContent === 'Queue review fixture',
+    )
+    find('#matches button').click()
+    await until(
+      'resumed original',
+      () => agent() === root && find('#prompt').value === 'Saved, unsent ✓',
+    )
+    report('history')
     report('done')
   } catch (error) {
     const reply = find('article.answer')

@@ -90,7 +90,12 @@ test('path matching honors directory boundaries, tracked folders and the closest
   assert.equal(d.findProject('/documentation/site')?.id, nested.id)
   assert.equal(d.findProject('/code-other'), undefined)
   d.threads.set('a', { ...thread, pinnedAt: updatedAt })
-  const work = { ...thread, id: 'b', worktreePath: '/worktrees/feature', updatedAt: '2026-02-01T00:00:00Z' }
+  const work = {
+    ...thread,
+    id: 'b',
+    worktreePath: '/worktrees/feature',
+    updatedAt: '2026-02-01T00:00:00Z',
+  }
   d.threads.set('b', work)
   assert.equal(d.recent()[0].id, 'a')
   assert.equal(d.latest(project)?.id, 'b')
@@ -105,7 +110,11 @@ test('project defaults, worktree reuse and scratch folders are distinct', () => 
     defaultRuntimeMode: 'approval-required',
     defaultModelSelection: modelSelection,
     projectSettingsOverrides: {
-      p: { defaultModelSelection: selected, defaultRuntimeMode: 'auto', defaultThreadEnvMode: 'worktree' },
+      p: {
+        defaultModelSelection: selected,
+        defaultRuntimeMode: 'auto',
+        defaultThreadEnvMode: 'worktree',
+      },
     },
   }
   const draft = d.draft(project)
@@ -168,6 +177,7 @@ test('held or cancelled messages do not appear as delivered and rolled-back answ
     }),
   })
   assert.equal(timeline.queuedText(timeline.queued[0]), 'Next')
+  assert.equal(timeline.queuedUserMessage(timeline.queued[0]), true)
   assert.equal(timeline.visible(input), false)
   timeline.apply({
     kind: 'event',
@@ -187,4 +197,20 @@ test('held or cancelled messages do not appear as delivered and rolled-back answ
     event: { type: 'run.updated', payload: { ...run, status: 'rolled_back' } },
   })
   assert.equal(timeline.visible({ ...row(3), runId: run.id }), false)
+})
+
+test('notifications and delegated completions stay out of queue controls', () => {
+  const timeline = new Timeline('a')
+  const queued = { ...run, status: 'queued' }
+  for (const extra of [{ notification: {} }, { delegatedCompletion: {} }]) {
+    timeline.apply({
+      kind: 'snapshot',
+      snapshotSequence: 1,
+      projection: view({
+        runs: [queued],
+        messages: [{ id: 'message', role: 'user', text: 'Waking', streaming: false, ...extra }],
+      }),
+    })
+    assert.equal(timeline.queuedUserMessage(queued), false)
+  }
 })

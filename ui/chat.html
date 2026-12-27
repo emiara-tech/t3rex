@@ -48,8 +48,8 @@
   </div>
   <div id="storage" hidden></div>
   <div id="review" hidden></div>
-  <div id="queue" hidden></div>
-  <div id="tasks" hidden></div>
+  <div id="queue" role="region" aria-label="Queued messages" hidden></div>
+  <div id="tasks" role="region" aria-label="Delegated tasks" hidden></div>
   <div id="model-options" hidden></div>
   <div id="composer">
     <textarea
@@ -75,7 +75,8 @@
   </div>
   <div class="under">
     <span id="status">Starting…</span><span class="space"></span
-    ><button id="delegate" hidden>Delegate</button><button id="steer" hidden>Steer</button
+    ><button id="delegate" title="Send the draft to a child in this checkout" hidden>Delegate</button
+    ><button id="steer" title="Send the draft to the running turn" hidden>Steer</button
     ><span id="keys">Shift Enter for a new line</span>
   </div>
 </footer>

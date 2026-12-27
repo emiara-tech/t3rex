@@ -14,6 +14,7 @@ import type {
   Run,
   Page,
   Request,
+  Message,
   Task,
   Checkpoint,
 } from './types.ts'
@@ -243,7 +244,7 @@ export class Timeline {
   #messageRow = new Map<string, number>()
   #oldestOrdinal = Infinity
   #latestOrdinal = -1
-  #userText = new Map<string, string>()
+  #userMessages = new Map<string, Message>()
   constructor(id: string) {
     this.id = id
   }
@@ -269,8 +270,8 @@ export class Timeline {
       if (p.thread.id !== this.id) return
       this.sequence = event.snapshotSequence
       this.loaded = true
-      this.#userText = new Map(
-        (p.messages ?? []).filter((m) => m.role === 'user').map((m) => [m.id, m.text]),
+      this.#userMessages = new Map(
+        (p.messages ?? []).filter((m) => m.role === 'user').map((m) => [m.id, m]),
       )
       this.runs = new Map(p.runs.map((r) => [r.id, r]))
       this.tasks = new Map(p.subagents.map((t) => [t.id, t]))
@@ -302,7 +303,7 @@ export class Timeline {
         break
       case 'message.updated': {
         const m = update.payload
-        if (m.role === 'user') this.#userText.set(m.id, m.text)
+        if (m.role === 'user') this.#userMessages.set(m.id, m)
         const pos = this.#messageRow.get(m.id)
         if (
           pos === undefined ||
@@ -366,7 +367,19 @@ export class Timeline {
   queuedText(run: Run) {
     const pos = this.#messageRow.get(run.userMessageId)
     return (
-      this.#userText.get(run.userMessageId) ?? (pos === undefined ? undefined : this.rows[pos]?.text)
+      this.#userMessages.get(run.userMessageId)?.text ??
+      (pos === undefined ? undefined : this.rows[pos]?.text)
+    )
+  }
+  queuedUserMessage(run: Run) {
+    // A wakeup from a child and a notification can also have role "user".
+    // Their delivery belongs to the server, even when they share the queue.
+    const message = this.#userMessages.get(run.userMessageId)
+    return (
+      run.status === 'queued' &&
+      !!message &&
+      message.delegatedCompletion === undefined &&
+      message.notification === undefined
     )
   }
   get pending() {
@@ -383,7 +396,11 @@ export class Timeline {
     return [...this.runs.values()].findLast((r) => activeStatuses.has(r.status))
   }
   get queued() {
-    return [...this.runs.values()].filter((r) => r.status === 'queued')
+    return [...this.runs.values()]
+      .filter((r) => r.status === 'queued')
+      .sort(
+        (a, b) => (a.queuePosition ?? Infinity) - (b.queuePosition ?? Infinity) || a.ordinal - b.ordinal,
+      )
   }
   get lastAnswer() {
     return this.rows.findLast((r) => r.type === 'assistant_message' && this.visible(r) && r.text?.trim())

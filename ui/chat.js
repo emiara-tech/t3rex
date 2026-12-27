@@ -102,11 +102,13 @@ export function createAgent(host, initial, post, dialogs, remote) {
     $('send').disabled = !canSend
     $('send').textContent = state?.working ? '↗' : '↑'
     $('send').title = state?.working ? 'Queue after the current turn' : 'Send message'
+    $('send').setAttribute('aria-label', $('send').title)
     for (const id of ['stop', 'delegate', 'steer']) {
-      $(id).hidden = !state?.working
-      $(id).disabled = id === 'stop' ? !ready : !canSend
+      const visible = state?.active || (id === 'stop' && state?.background)
+      $(id).hidden = !visible
+      $(id).disabled = !visible || (id === 'stop' ? !ready : !canSend)
     }
-    $('keys').hidden = !!state?.working
+    $('keys').hidden = !!state?.active
     $('recent').disabled = !state
     if (!state) {
       for (const id of ['model', 'mode', 'runtime']) $(id).hidden = true
@@ -117,6 +119,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
     for (const control of $('model-options').querySelectorAll('select,input,button'))
       control.disabled = !ready || !!state?.working
     for (const control of $('review').querySelectorAll('button')) control.disabled = !ready
+    for (const control of $('queue').querySelectorAll('button'))
+      control.disabled = !ready || (control.classList.contains('release') && !!issue)
     $('register').disabled = !online || !!pending || !!state?.unavailable
     $('status').textContent = !online
       ? 'Disconnected'
@@ -138,6 +142,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
       kind,
       nonce,
       thread: state.thread,
+      target: state.active,
       checkout: state.path,
       selection,
       runtime,
@@ -625,20 +630,50 @@ export function createAgent(host, initial, post, dialogs, remote) {
         }),
       )
     }
-    const nextQueue = JSON.stringify(state.queued)
+    const nextQueue = JSON.stringify([state.queued, state.active, state.canStartQueued])
     if (nextQueue !== queueKey) {
       queueKey = nextQueue
       $('queue').hidden = !state.queued?.length
       $('queue').replaceChildren(
         ...(state.queued || []).map((q) => {
           const row = node('div')
+          const label = q.held ? 'Paused' : q.steering ? 'Steering' : 'Queued'
+          const summary = node('span', label + '  ·  ' + (q.text || 'Message'))
+          summary.title = q.model + '\n' + (q.text || '')
+          row.append(summary)
+          if (!q.manual) return row
+          const target = state.active
+          const item = { item: q.id, revision: q.revision, target }
+          if (state.canStartQueued || (target && q.canSteer)) {
+            const release = button(target ? 'Send now' : 'Start', async () => {
+              const delivery = {
+                ...item,
+                thread: state.thread,
+                selection,
+                runtime,
+                interaction,
+                checkout: state.path,
+              }
+              if (
+                target &&
+                !(await dialogs.confirm(
+                  'Send this message now?',
+                  'T3 will try to steer the current turn. This may interrupt active work.\n\n' + q.text,
+                  'Send now',
+                ))
+              )
+                return
+              dispatch(target ? 'promoteQueued' : 'startQueued', delivery)
+            })
+            release.className = 'release'
+            row.append(release)
+          }
           row.append(
-            node('span', 'Queued  ·  ' + (q.text || 'Message')),
             button('Edit', async () => {
               const text = await dialogs.edit('Edit queued message', q.text || '', true)
-              if (text?.trim()) dispatch('editQueued', { item: q.id, text })
+              if (text?.trim() && text !== q.text) dispatch('editQueued', { ...item, text })
             }),
-            button('Cancel', () => dispatch('removeQueued', { item: q.id })),
+            button('Cancel', () => dispatch('removeQueued', item)),
           )
           return row
         }),
@@ -789,8 +824,9 @@ export function createAgent(host, initial, post, dialogs, remote) {
   for (const kind of ['send', 'register', 'steer', 'delegate', 'fork', 'older'])
     $(kind).onclick = () => dispatch(kind)
   $('stop').onclick = () => {
+    const target = state.active
     dialogs.confirm('Stop this turn?', 'T3 will also stop its delegated work.', 'Stop').then((yes) => {
-      if (yes) dispatch('stop')
+      if (yes) dispatch('stop', { target })
     })
   }
   $('shell').onclick = () => post({ kind: 'shell' })

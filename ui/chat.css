@@ -609,9 +609,14 @@ article img {
 #queue > div {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
 }
+#queue .release {
+  color: var(--text);
+}
 #queue span {
+  min-width: min(8em, 100%);
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
