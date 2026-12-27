@@ -392,6 +392,8 @@
     if (agent() !== root || !find('#rows').textContent.includes('Permission response was allow.'))
       throw Error('Conversation lost on reconnect')
     report('reconnected')
+    find('#scroll').scrollTop = 0
+    await until('latest control while reading history', () => !find('#latest').hidden)
     for (const [driver, name, label] of [
       ['codex', 'Codex', 'codex'],
       ['claudeAgent', 'Claude', 'claude'],
@@ -423,6 +425,26 @@
           'two provider questions',
           () => agent().querySelectorAll('#review fieldset').length === 2,
         )
+        const questioning = agent()
+        prefix('b')
+        await until(
+          'question in a background tab',
+          () =>
+            agent() === root &&
+            !document.getElementById('requests').hidden &&
+            document.querySelector('.tab[aria-selected="false"] .tab-activity[data-state="request"]')
+              ?.textContent === 'Question',
+        )
+        report('hidden-question')
+        if (mac) prefix('i')
+        await until(
+          'focus the unanswered card',
+          () =>
+            agent() === questioning &&
+            questioning.activeElement === find('#review') &&
+            document.getElementById('requests').hidden,
+        )
+        if (find('#review input:checked')) throw Error('Navigating selected an answer')
         find('#review button').click()
         if (find('#notice').hidden || !find('#notice').textContent.includes('required questions'))
           throw Error('Incomplete answers were accepted')
@@ -456,8 +478,35 @@
           throw Error('Command output changed or was interpreted as markup')
         document.querySelector('.panel button[aria-pressed="false"]').click()
         if (!output.classList.contains('wrap')) throw Error('Line wrapping failed')
+        if (!mac) {
+          const copy = document.querySelector('.panel-foot button:last-child')
+          report('copy-output', point(copy))
+          await until('copy long command result', () => copy.textContent === 'Copied')
+        }
         key('Escape')
         report('details')
+        await until('background answer', () =>
+          document.querySelector('.tab[aria-selected="false"] .tab-activity[data-state="done"]'),
+        )
+        if (agent() !== questioning) throw Error('A background reply stole focus')
+        prefix('b')
+        await until(
+          'background reply read',
+          () =>
+            agent() === root &&
+            find('#rows').textContent.includes('hidden turn') &&
+            !document.querySelector('.tab[aria-selected="true"] .tab-activity[data-state="done"]'),
+        )
+        if (find('#scroll').scrollTop > 2 || find('#latest').hidden)
+          throw Error('Background reply lost the reading position')
+        find('#latest').click()
+        await until('latest response', () => {
+          const list = find('#scroll')
+          return find('#latest').hidden && list.scrollHeight - list.clientHeight - list.scrollTop < 2
+        })
+        prefix('n')
+        await until('return to provider tab', () => agent() === questioning)
+        report('background')
       }
     }
     prefix('b')

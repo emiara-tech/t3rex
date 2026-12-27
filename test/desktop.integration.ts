@@ -30,7 +30,7 @@ test(
         '1',
         'Run on a private Xvfb display via scripts/test-desktop.sh',
       )
-    const { t3, cwd, options, close, witness } = await isolated(true)
+    const { t3, cwd, options, close, witness, instanceId } = await isolated(true)
     let cleanup: () => Promise<void> = async () => {}
     t.after(async () => {
       try {
@@ -379,8 +379,23 @@ test(
     await stageReached('interrupt')
     await stageReached('reconnected')
     await stageReached('codex')
+    await stageReached('hidden-question')
+    if (!mac) xdo('key', 'ctrl+b', 'i')
     await stageReached('questions')
+    if (!mac) {
+      const copy = await stageReached('copy-output')
+      await snap('tool')
+      xdo(...at(copy), 'click', '1')
+      await until('copied command output', () => {
+        const text = clipboard()
+        return text.startsWith('show-fixture-output') && text.endsWith('complete ✓\n\nExit 0')
+      })
+    }
     await stageReached('details')
+    const background = t3.directory.threads.get(originalId)!
+    assert.equal(background.modelSelection.instanceId, instanceId)
+    await t3.send(background, 'hidden turn')
+    await stageReached('background')
     await stageReached('claude')
     await stageReached('history')
     await stageReached('done')

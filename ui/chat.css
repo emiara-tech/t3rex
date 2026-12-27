@@ -105,6 +105,27 @@ header {
   text-overflow: ellipsis;
   direction: rtl;
 }
+#timeline {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+#latest {
+  position: absolute;
+  bottom: 6px;
+  right: 20px;
+  padding: 5px 12px;
+  border: 1px solid #ffffff29;
+  background: #282e38;
+  color: var(--text);
+  box-shadow: 0 3px 12px #0005;
+  border-radius: 18px;
+}
+#latest:hover {
+  background: #333b47;
+}
 main {
   flex: 1;
   overflow: auto;

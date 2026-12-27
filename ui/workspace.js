@@ -20,6 +20,7 @@ let book,
   prefixTimer
 let toastTimer,
   dragging,
+  requestFocus,
   pasteTarget,
   tabDrag,
   tabKey = '',
@@ -375,12 +376,22 @@ function renderBook(message) {
   $('tabs').hidden = !session
   renderTabs()
   place(message.geometry)
+  refreshActivity()
   if (reconnected) {
     bounds()
     for (const t of tiles.values()) if (t.kind === 'shell') t.view.reconnect()
   }
   refreshStatus()
-  if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
+  if (requestFocus && requestFocus === active()) {
+    const target = requestFocus
+    requestFocus = undefined
+    requestAnimationFrame(() => {
+      if (!dialogs.active && target === active()) {
+        if (target.request) target.view.review()
+        else focus()
+      }
+    })
+  } else if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
 }
 
 function place(map) {
@@ -390,6 +401,7 @@ function place(map) {
     const r = rects[id]
     t.root.hidden = !r
     if (!r) continue
+    t.unread = false
     styleRect(t.root, r)
     t.root.classList.toggle('narrow', r.w < 410)
     t.root.classList.toggle('tiny', r.w < 240)
@@ -421,6 +433,50 @@ function place(map) {
 function tabIndex(id) {
   return session.tabs.findIndex((t) => t.id === id)
 }
+function requests() {
+  return [...tiles.values()].filter((t) => t.request)
+}
+function showRequest(target) {
+  if (!target.request || !tiles.has(target.id)) return toast('That request is no longer pending.')
+  if (target === active()) return target.view.review()
+  requestFocus = target
+  setFocus(target.id)
+}
+function nextRequest() {
+  const waiting = requests()
+  if (!waiting.length) return toast('No pending agent requests.')
+  const next = waiting[(waiting.indexOf(active()) + 1) % waiting.length]
+  showRequest(next)
+}
+const badges = new Map()
+function tabActivity(tab) {
+  const members = allIds(tab.tree).map((id) => tiles.get(id))
+  const pending = members.find((t) => t?.request)
+  if (pending) return ['request', pending.request]
+  if (members.some((t) => t?.status === 'Failed')) return ['failed', 'Failed']
+  if (members.some((t) => t?.unread)) return ['done', 'New reply']
+  if (members.some((t) => t?.working)) return ['working', 'Working']
+  return ['', '']
+}
+function refreshActivity() {
+  // A status change must not replace tab controls during a drag or steal focus.
+  for (const tab of session?.tabs || []) {
+    const badge = badges.get(tab.id)
+    if (!badge) continue
+    const [state, label] = tabActivity(tab)
+    if (badge.dataset.state === state && badge.title === label) continue
+    badge.dataset.state = state
+    badge.title = label
+    badge.hidden = !state
+    badge.textContent = state === 'request' ? label : state === 'failed' ? '!' : ''
+    badge.setAttribute('aria-label', label)
+  }
+  const count = requests().filter((t) => t !== active()).length
+  const button = $('requests')
+  button.hidden = !count
+  const text = count + (count === 1 ? ' request' : ' requests')
+  if (button.textContent !== text) button.textContent = text
+}
 function renderTabs() {
   const key = JSON.stringify([
     session?.id,
@@ -431,6 +487,7 @@ function renderTabs() {
   tabKey = key
   const list = $('tabs-list')
   list.replaceChildren()
+  badges.clear()
   for (const tab of session?.tabs || []) {
     const active = currentTab.id === tab.id
     const node = el('div', 'tab')
@@ -442,6 +499,11 @@ function renderTabs() {
     node.append(icon(book.panes[tab.focus].kind), el('span', 'ellipsis', titleOf(tab)))
     const count = allIds(tab.tree).length
     if (count > 1) node.append(el('small', 'count', String(count)))
+    const badge = el('span', 'tab-activity')
+    badge.setAttribute('role', 'status')
+    badge.hidden = true
+    badges.set(tab.id, badge)
+    node.append(badge)
     node.append(
       button('close', count > 1 ? 'Close focused pane' : 'Close tab', () =>
         action('close', { id: tab.focus }),
@@ -451,7 +513,22 @@ function renderTabs() {
       if (!e.target.closest('button')) action('tab', { id: tab.id })
     }
     node.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ') action('tab', { id: tab.id })
+      if (e.target !== node) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        action('tab', { id: tab.id })
+      } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault()
+        const target =
+          e.key === 'Home'
+            ? list.firstElementChild
+            : e.key === 'End'
+              ? list.lastElementChild
+              : e.key === 'ArrowLeft'
+                ? node.previousElementSibling || list.lastElementChild
+                : node.nextElementSibling || list.firstElementChild
+        target?.focus()
+      }
     }
     node.ondblclick = () => rename(false, tab)
     node.oncontextmenu = (e) => {
@@ -636,7 +713,11 @@ function sessions() {
         () => action('session', { id: s.id }),
         '',
         'Workspaces',
-        label(s.root) + ' · ' + s.tabs.length + ' tabs',
+        [
+          label(s.root),
+          s.tabs.length + (s.tabs.length === 1 ? ' tab' : ' tabs'),
+          ...new Set(s.tabs.map((t) => tabActivity(t)[1]).filter(Boolean)),
+        ].join(' · '),
       ),
       active: session?.id === s.id,
     })),
@@ -774,6 +855,16 @@ function palette() {
   dialogs.choose('Commands', [
     item('Open a project…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O', 'Workspace'),
     item('Switch sessions…', 'project', sessions, 'Ctrl B  W'),
+    ...requests().map((t) =>
+      item(
+        t.request + ' · ' + book.panes[t.id].title,
+        'agent',
+        () => showRequest(t),
+        '',
+        'Agent requests',
+        label(book.panes[t.id].folder),
+      ),
+    ),
     item('Keyboard shortcuts', 'keys', guide, 'Ctrl B  ?'),
     ...(session
       ? [...tabItems(), ...paneItems(active())]
@@ -817,6 +908,7 @@ function guide() {
     ),
     item('Open the command palette', 'list', palette, mac ? '⌘⇧P' : 'Ctrl Shift P'),
     item('Switch session', 'folder', sessions, 'Ctrl B  W'),
+    item('Next agent request', 'agent', nextRequest, 'Ctrl B  I'),
     ...['left', 'down', 'up', 'right'].map((edge, i) =>
       item(
         'Focus ' + edge,
@@ -853,13 +945,21 @@ let commandHandlers = {
 $('choose-project').onclick = openFolder
 $('home-shell').onclick = openHome
 $('recover').onclick = closedPanes
+$('requests').onclick = nextRequest
 $('tabs-end').append(
   button('plus', 'Add tab', (e) => dialogs.choose('New tab', tabItems(), coords(e))),
   button('down', 'Switch tabs', (e) =>
     dialogs.choose(
       'Tabs',
       session.tabs.map((t) => ({
-        ...item(titleOf(t), book.panes[t.focus].kind, () => action('tab', { id: t.id })),
+        ...item(
+          titleOf(t),
+          book.panes[t.focus].kind,
+          () => action('tab', { id: t.id }),
+          '',
+          '',
+          tabActivity(t)[1],
+        ),
         active: t.id === session.active,
       })),
       coords(e),
@@ -927,6 +1027,7 @@ function handlePrefix(e, k) {
       a: () => (active()?.kind === 'shell' ? opposite() : add('agent', 'split')),
       z: () => action('zoom'),
       w: sessions,
+      i: nextRequest,
       '-': () => add('shell', e.shiftKey ? 'split' : 'below'),
       _: () => add('shell', 'split'),
       '|': () => add('shell', 'split'),
@@ -1026,7 +1127,19 @@ function receive(event) {
       if (t?.kind !== 'agent') break
       if (event.data.kind === 'state' || event.data.kind === 'offline') {
         t.status = event.data.status || 'Offline'
+        const prompt = event.data.pending?.[0]
+        t.request = prompt
+          ? prompt.type === 'question'
+            ? 'Question'
+            : prompt.type === 'private'
+              ? 'Private'
+              : 'Review'
+          : ''
+        if (event.data.ready && t.working && !event.data.working && t.root.hidden && t.status === 'Done')
+          t.unread = true
+        if (event.data.ready || event.data.kind === 'offline') t.working = !!event.data.working
         renderHead(t)
+        refreshActivity()
       }
       t.view.receive(event.data)
       refreshStatus()

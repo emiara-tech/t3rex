@@ -65,6 +65,8 @@ Run `pnpm run package` to rebuild in release mode and write archives and SHA-256
 
 Drag a divider to resize. Double-click it to balance the split. Drag a pane's title to another pane's edge to move it, or to the center to swap. The pane menu and **Commands** expose the same operations.
 
+A ring on a tab indicates active work. A filled dot marks a reply that finished while hidden. Approval requests and questions have a text badge. Click the request count or press **Ctrl+B**, then **I**, to visit the next request across open sessions. This moves focus without choosing an answer.
+
 In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Linux or **⌘C**, **⌘V** and **⌘F** on macOS to copy, paste and search the scrollback. T3Rex previews pastes containing control characters or line breaks. If your shell supports bracketed paste, it may still wait for Return after you confirm. Output from a command cannot change the clipboard through OSC 52.
 
 | Action | After Ctrl+B |
@@ -78,6 +80,7 @@ In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Li
 | Swap sides or rotate | S or O |
 | Lift to a tab or join the previous tab | M or G |
 | Previous or next tab | B or N |
+| Next agent request | I |
 | Close or reopen pane | X or U |
 | Sessions, command palette or help | W, P or ? |
 | Repeat until Escape | R |

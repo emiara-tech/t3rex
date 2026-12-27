@@ -583,11 +583,33 @@ export function createAgent(host, initial, post, dialogs, remote) {
     }
     return null
   }
-  let deferred = false
+  let deferred = false,
+    following = true
+  const atEnd = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 48
+  const trackScroll = () => {
+    if (!scroll.clientHeight) return
+    following = atEnd()
+    $('latest').hidden = !state?.thread || following
+  }
+  function latest() {
+    scroll.scrollTop = scroll.scrollHeight
+    trackScroll()
+  }
+  $('latest').onclick = latest
+  scroll.onscroll = trackScroll
+  // Images, a growing composer and pane resizes can change the viewport
+  // independently of a reply. Keep following only while reading the end.
+  const watch = new ResizeObserver(() => {
+    if (!scroll.clientHeight) return
+    if (following && !loadingOlder && !selectedRange()) latest()
+    else trackScroll()
+  })
+  watch.observe(scroll)
+  watch.observe($('transcript'))
   function renderMessages() {
     const selecting = selectedRange()
     deferred = false
-    const stick = !selecting && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 85
+    const stick = !selecting && following
     const oldHeight = scroll.scrollHeight
     const rows = $('rows'),
       ids = new Set()
@@ -695,7 +717,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
     if (loadingOlder && scroll.scrollHeight > oldHeight) {
       scroll.scrollTop += scroll.scrollHeight - oldHeight
       loadingOlder = false
-    } else if (stick) scroll.scrollTop = scroll.scrollHeight
+    } else if (stick) latest()
+    trackScroll()
   }
   function review() {
     const panel = $('review'),
@@ -896,6 +919,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     }
     if (m.kind !== 'state') return
     const fresh = !state || m.thread !== state.thread
+    if (fresh) following = true
     if (!online) $('notice').hidden = true
     online = true
     state = m
@@ -950,6 +974,12 @@ export function createAgent(host, initial, post, dialogs, remote) {
     history() {
       $('recent').click()
     },
+    review() {
+      const review = $('review')
+      // Jumping to a card must never preselect an approval.
+      review.focus({ preventScroll: true })
+      review.scrollIntoView({ block: 'nearest' })
+    },
     draft,
     detach() {
       detached = true
@@ -968,6 +998,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
       syncDraft()
     },
     dispose() {
+      watch.disconnect()
       document.removeEventListener('selectionchange', onSelection)
     },
   }
