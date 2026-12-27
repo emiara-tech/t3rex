@@ -408,6 +408,7 @@ impl Studio<'_> {
                     | "removeQueued"
                     | "editQueued"
                     | "item"
+                    | "stream"
                     | "diff"
             ),
             "Unsupported T3 action."

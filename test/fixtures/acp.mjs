@@ -110,7 +110,13 @@ async function processMessage({ method, id, params = {}, result }) {
       tasks.set(sessionId, () => control.abort())
       const signal = control.signal
       try {
-        if (text.includes('fixture-vibe')) {
+        if (text.includes('fixture-stream')) {
+          for (let i = 1; i <= 18; i++) {
+            chunk('Block ' + i + ' 🌱 ' + 'a'.repeat(13000) + '\n\n')
+            await delay(115, null, { signal })
+          }
+          chunk('end-of-stream')
+        } else if (text.includes('fixture-vibe')) {
           chunk('**Vibe** local adapter response.')
         } else if (text.includes('check-options')) {
           const values = Object.fromEntries(sessions.get(sessionId).map((o) => [o.id, o.currentValue]))

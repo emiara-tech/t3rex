@@ -10,6 +10,7 @@ import { homedir, userInfo } from 'node:os'
 import { isolated, until } from './fixtures/connect.ts'
 import { studio } from './fixtures/studio.ts'
 import { stopShell } from './fixtures/shell.ts'
+import { decodeFrame } from '../src/t3/frames.ts'
 
 const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'"
 
@@ -184,6 +185,24 @@ test(
     const draft = 'keep this unsent over SSH'
     const from = session.send({ op: 'draft', id: agent.id, base: '', text: draft })
     await session.wait('remote draft write', (e) => e.op === 'saved', from)
+    // Switch a live session to the same protocol used by the graphical pane.
+    // Losing its base and reloading the WebKit client must force a fresh frame.
+    const start = session.send({ op: 'action', id: agent.id, data: { kind: 'stream' } })
+    const complete = await session.agent(agent.id, (m) => !!m.frame && !m.base, start)
+    assert.ok(complete.frame)
+    await t3.rename(reply.thread!, 'Updated over SSH')
+    const update = await session.agent(agent.id, (m) => m.base === complete.frame, start)
+    assert.ok(update.frame)
+    assert.equal(decodeFrame(undefined, { ...update, frame: update.frame }), undefined)
+    const sync = session.send({ op: 'sync' })
+    const reset = await session.agent(agent.id, (m) => !!m.frame && !m.base, sync)
+    assert.ok(reset.frame)
+    assert.notEqual(reset.frame, complete.frame)
+    const rendered = decodeFrame(undefined, { ...reset, frame: reset.frame })
+    assert.ok(rendered?.rows.some((r) => r.text === 'OK'))
+    const synced = await session.book((b) => b.panes[agent.id]?.draft === draft, sync)
+    assert.equal(synced.panes[agent.id].thread, reply.thread)
+    assert.equal(await attach(), pid)
     await session.stop('SIGKILL')
     // The writer is released when sshd propagates channel EOF.
     await until('remote writer exit', () => {

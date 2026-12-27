@@ -1,13 +1,14 @@
 // One process per app, one authenticated T3 connection, independent thread subscriptions.
 // Only the native host may open/close a pane or choose the folder.
 import { createInterface } from 'node:readline'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
 import { inspectable, itemBody, preview } from './t3/detail.ts'
+import { FrameEncoder, type DisplayRow } from './t3/frames.ts'
 import { available, status, isWorking } from './t3/state.ts'
-import type { Selection, Runtime, Interaction, Decision } from './t3/types.ts'
+import type { Selection, Runtime, Interaction, Decision, Item } from './t3/types.ts'
 
 import {
   bindFolder,
@@ -51,8 +52,12 @@ type Pane = {
   client?: T3
   timer?: NodeJS.Timeout
   busy?: boolean
+  frames?: FrameEncoder
 }
 const panes = new Map<string, Pane>()
+// A timeline replaces items by identity. History rows need projecting only
+// once, even while a later reply changes on every update.
+const projected = new WeakMap<Item, DisplayRow>()
 const revision = (text?: string) =>
   createHash('sha256')
     .update(text ?? '')
@@ -102,56 +107,62 @@ function snapshot(p: Pane) {
       options: m.capabilities?.optionDescriptors,
     })),
   }))
-  const rows = v?.rows
-    .filter((r) => v.visible(r))
-    .map((r) => {
-      const {
-        id,
-        type,
-        status,
-        title,
-        text,
-        markdown,
-        message,
-        steps,
-        fileName,
-        description,
-        toolName,
-        childThreadId,
-        targetThreadId,
-        attachments,
-        exitCode,
-        additions,
-        deletions,
-        streaming,
-        phase,
-        progress,
-      } = r
-      return {
-        id,
-        type,
-        status,
-        title,
-        text,
-        markdown,
-        message,
-        steps,
-        fileName,
-        description,
-        toolName,
-        childThreadId,
-        targetThreadId,
-        attachments: attachments?.map((a) => a.name),
-        error: r.failure?.message,
-        exitCode,
-        additions,
-        deletions,
-        streaming,
-        phase,
-        progress,
-        ...preview(r),
-      }
-    })
+  const rows =
+    v?.rows
+      .filter((r) => v.visible(r))
+      .map((r) => {
+        const cached = projected.get(r)
+        if (cached) return cached
+        const {
+          id,
+          type,
+          status,
+          title,
+          text,
+          markdown,
+          message,
+          steps,
+          fileName,
+          description,
+          toolName,
+          childThreadId,
+          targetThreadId,
+          attachments,
+          exitCode,
+          additions,
+          deletions,
+          streaming,
+          phase,
+          progress,
+        } = r
+        const row = {
+          id,
+          type,
+          status,
+          title,
+          text,
+          markdown,
+          message,
+          steps,
+          fileName,
+          description,
+          toolName,
+          childThreadId,
+          targetThreadId,
+          attachments: attachments?.map((a) => a.name),
+          error: r.failure?.message,
+          exitCode,
+          additions,
+          deletions,
+          streaming,
+          phase,
+          progress,
+          ...preview(r),
+        }
+        projected.set(r, row)
+        return row
+      }) ?? []
+  const content = { rows, providers, history }
   const pending = v?.pending.map(({ request, row }) => {
     if (!row || !canAnswer(t, request, row))
       return { type: 'private', reason: request.responseCapability.reason }
@@ -193,12 +204,10 @@ function snapshot(p: Pane) {
     canStartQueued: !!t && !active && !t.activeRunId && !!v?.loaded,
     background: !!(t?.runningSubagentCount || t?.pendingBackgroundTasks?.length),
     ready: !p.thread || !!(t && v?.loaded),
-    providers,
-    history,
+    ...(p.frames ? p.frames.encode(randomUUID(), content) : { ...content, framesAvailable: 1 }),
     selection: t?.modelSelection ?? draft.modelSelection,
     runtime: t?.runtimeMode ?? draft.runtimeMode,
     interaction: t?.interactionMode ?? draft.interactionMode,
-    rows,
     pending,
     older: !!(v?.cursor || v?.gap),
     version: socket?.server.version,
@@ -227,11 +236,13 @@ function refresh(p: Pane) {
   if (!p.timer)
     p.timer = setTimeout(() => {
       p.timer = undefined
-      snapshot(p)
+      if (process.stdout.writableNeedDrain && panes.get(p.id) === p) refresh(p)
+      else snapshot(p)
     }, 70)
 }
 function attach(p: Pane) {
   if (!live || !socket) return
+  if (p.frames) p.frames = new FrameEncoder()
   p.client?.stop()
   const c = (p.client = new T3(socket, live.directory))
   c.onChange = () => refresh(p)
@@ -462,7 +473,10 @@ async function action(p: Pane, m: Action) {
 }
 async function route(m: Action) {
   if (m.kind === 'sync') {
-    for (const p of panes.values()) snapshot(p)
+    for (const p of panes.values()) {
+      if (p.frames) p.frames = new FrameEncoder()
+      snapshot(p)
+    }
     if (!live) void connect()
     return
   }
@@ -487,6 +501,11 @@ async function route(m: Action) {
     return
   }
   if (!last) return
+  if (m.kind === 'stream') {
+    last.frames = new FrameEncoder()
+    snapshot(last)
+    return
+  }
   if (m.kind === 'startServer' && !live) {
     try {
       await startServer(localOptions(), last.folder)

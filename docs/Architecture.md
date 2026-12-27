@@ -24,6 +24,8 @@ The helper identifies its protocol and build version before the client sends any
 
 ## T3 boundary
 
+The desktop opts into [revisioned transcript updates](../src/t3/frames.ts) after a full snapshot. The adapter reuses unchanged display rows, sends only the suffix of a growing reply and omits unchanged model and history lists. The pane retains its own selection, scroll position and draft. A missing base revision triggers a new snapshot. Reconnect and a renderer reload also reset the stream. Older peers continue to exchange full states.
+
 [Orchestration v2](https://github.com/pingdotgg/t3code/blob/f7fb7a026de6a653dddcfd2c60531bda51281420/packages/contracts/src/orchestrationV2.ts) defines the data that [the client](../src/t3/client.ts) uses. Provider configuration comes from the server's configuration stream. The shell subscription supplies projects, worktrees and thread status. A bounded timeline and history pages serve each open conversation. The server controls run state, queued messages, steering, delegated work, permission requests and checkpoints. Delegation uses the active checkout.
 
 [Checkout resolution](../src/t3/checkout.ts) distinguishes the project root from an existing linked Git worktree, including a worktree the server has never used. An explicit request from a shell selects that checkout even if the project normally creates new worktrees. The adapter captures the directory and Git identities when binding the pane and checks them again before sending, permitting work or changing the model. If the checkout changes, reconnect and review the new location.

@@ -1,5 +1,6 @@
 import { markdown } from './markdown.js'
 import { DraftBuffer } from '../src/draft.ts'
+import { decodeFrame } from '../src/t3/frames.ts'
 import { runtimeNames as modes, initialMode, supportedMode, validOptions } from '../src/t3/policy.ts'
 import template from './chat.html'
 import style from './chat.css'
@@ -36,6 +37,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     runtime,
     interaction,
     pending,
+    requestingFrames = false,
     online = false,
     modelKey = '',
     optionsKey = '',
@@ -616,8 +618,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
     let before = rows.firstChild
     for (const r of state.rows || []) {
       ids.add(r.id)
-      const signature = JSON.stringify(r)
       let prev = cache.get(r.id)
+      const signature = prev?.row === r && prev.signature ? prev.signature : JSON.stringify(r)
       if (!prev || prev.signature !== signature) {
         // Keep a selected range in an actively changing paragraph until selection ends.
         const selected = prev?.el && selecting?.intersectsNode(prev.el)
@@ -633,9 +635,9 @@ export function createAgent(host, initial, post, dialogs, remote) {
           prev?.el?.remove()
         }
         if (selected) deferred = true
-        prev = { el, signature: selected ? null : signature }
+        prev = { el, row: r, signature: selected ? null : signature }
         cache.set(r.id, prev)
-      }
+      } else prev.row = r
       if (!prev.el) continue
       if (before !== prev.el) rows.insertBefore(prev.el, before)
       before = prev.el.nextSibling
@@ -888,6 +890,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     }
     if (m.kind === 'offline') {
       online = false
+      requestingFrames = false
       pending?.inspect?.()
       pending = afterSave = null
       loadingOlder = false
@@ -918,6 +921,17 @@ export function createAgent(host, initial, post, dialogs, remote) {
       return
     }
     if (m.kind !== 'state') return
+    if (m.frame) {
+      const content = decodeFrame(state, m)
+      if (!content) {
+        if (!requestingFrames) requestingFrames = post({ kind: 'stream' })
+        return
+      }
+      m = { ...m, ...content, change: undefined }
+      requestingFrames = false
+    } else if (m.framesAvailable === 1 && !requestingFrames) {
+      requestingFrames = post({ kind: 'stream' })
+    }
     const fresh = !state || m.thread !== state.thread
     if (fresh) following = true
     if (!online) $('notice').hidden = true

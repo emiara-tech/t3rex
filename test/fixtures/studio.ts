@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { until } from './connect.ts'
+import type { Frame } from '../../src/t3/frames.ts'
 
 export type Pane = {
   id: string
@@ -18,7 +19,7 @@ export type Book = {
   closed: { pane: string }[]
 }
 
-type AgentEvent = {
+type AgentEvent = Partial<Omit<Frame, 'rows' | 'providers'>> & {
   kind: string
   text?: string
   status?: string
@@ -34,7 +35,7 @@ type AgentEvent = {
   runtime: string
   interaction: string
   message: string
-  rows?: { type: string; text?: string }[]
+  rows?: { id: string; type: string; text?: string }[]
   pending?: { type: string; request: string }[]
 }
 

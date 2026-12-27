@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { isolated, until } from './fixtures/connect.ts'
 import { studio } from './fixtures/studio.ts'
+import { decodeFrame, type Decoded } from '../src/t3/frames.ts'
 
 test(
   'the shared agent service uses T3’s Codex, Claude and Vibe transports',
@@ -191,6 +192,50 @@ test(
       const blocked = await service.agent(id, (m) => m.nonce === hidden.id, inspect(hidden.id))
       assert.equal(blocked.kind, 'error')
       assert.equal(blocked.text, undefined)
+    })
+    await t.test('long replies travel as updates to a single visible row', async () => {
+      const id = paneIds[2]
+      const thread = [...t3.directory.threads.values()].find(
+        (v) => v.modelSelection.instanceId === instanceId,
+      )!
+      assert.ok(threads.has(thread.id))
+      const subscribe = () => service.send({ op: 'action', id, data: { kind: 'stream' } })
+      const first = await service.agent(id, (m) => !!m.frame && !m.base, subscribe())
+      assert.equal(first.thread, thread.id)
+      assert.ok(first.frame)
+      let current: Decoded | undefined = decodeFrame(undefined, { ...first, frame: first.frame })
+      assert.ok(current)
+      let index = service.events.length
+      await t3.send(thread, 'fixture-stream')
+      let bytes = 0,
+        expanded = 0,
+        count = 0
+      await until('entire streamed response', () => {
+        for (; index < service.events.length; index++) {
+          const e = service.events[index]
+          if (e.id !== id || e.data?.kind !== 'state') continue
+          const data = e.data
+          assert.ok(data.frame)
+          current = decodeFrame(current, { ...data, frame: data.frame })
+          assert.ok(current)
+          count++
+          bytes += Buffer.byteLength(JSON.stringify(e))
+          expanded += Buffer.byteLength(
+            JSON.stringify({ ...e, data: { ...data, base: undefined, change: undefined, ...current } }),
+          )
+          if (!data.working && current.rows.some((r) => r.text?.endsWith('end-of-stream'))) return true
+        }
+        return false
+      })
+      const answer = current.rows.filter((r) => r.text?.includes('Block 1 🌱'))
+      assert.equal(answer.length, 1)
+      assert.equal(answer[0].text!.match(/Block \d+ 🌱/gu)?.length, 18)
+      t.diagnostic(count + ' frames, ' + bytes + ' bytes, ' + expanded + ' bytes as full snapshots')
+      assert.ok(bytes < expanded)
+      const fresh = await service.agent(id, (m) => !!m.frame && !m.base, subscribe())
+      assert.notEqual(fresh.frame, current.frame)
+      assert.deepEqual(fresh.rows, current.rows)
+      assert.deepEqual(fresh.providers, current.providers)
     })
   },
 )
