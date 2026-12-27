@@ -4,6 +4,10 @@
 
 Put a shell and a graphical agent in the same split tree. Move either one into a tab or another split while it runs. T3Rex owns the layout, terminals and unsent drafts. Your local T3 Code server owns the conversations, providers and permission decisions. Rex is optional.
 
+![T3Rex on Linux showing a terminal with a Git diff and a T3 conversation reviewing the same change](docs/Workspace.png)
+
+*The packaged Linux app reviewing a sample checkout. A local fixture supplied the reply through T3 Code.*
+
 ## From a shell to a conversation
 
 Open a project folder and run this in the **T3Rex terminal**.
