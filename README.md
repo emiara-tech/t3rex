@@ -2,7 +2,7 @@
 
 A desktop workspace for macOS and Linux where a pane can hold either an interactive terminal or a graphical T3 Code conversation. This branch is under active development. It is unofficial and independent of Expo, T3 Tools and Rex.
 
-**First development checkpoint.** The Rust workspace model, Exact window and native widget interfaces are in place. The new window still needs its runtime and bundled assets. For the working v0.2 Mac prototype use [main at 957d64c](https://github.com/emiara-tech/t3rex/tree/957d64cc3f84f752ef6ce2c4a4fe0b9ca442bdc5). The [prototype guide](docs/Prototype.md) describes that version.
+**Development checkpoint.** The Rust workspace model, private state store, Exact window and native widget interfaces are in place. The new window still needs its complete runtime and bundled assets. For the working v0.2 Mac prototype use [main at 957d64c](https://github.com/emiara-tech/t3rex/tree/957d64cc3f84f752ef6ce2c4a4fe0b9ca442bdc5). The [prototype guide](docs/Prototype.md) describes that version.
 
 ## Development
 

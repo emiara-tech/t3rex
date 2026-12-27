@@ -233,6 +233,7 @@ name = "t3rex-core"
 version = "0.3.0-alpha.1"
 dependencies = [
  "anyhow",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

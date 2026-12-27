@@ -21,6 +21,8 @@ type Obj = *mut GObject;
 unsafe extern "C" {
     fn webkit_web_view_get_type() -> glib::ffi::GType;
     fn webkit_network_session_new_ephemeral() -> Obj;
+    fn webkit_web_view_get_settings(view: Obj) -> Obj;
+    fn webkit_web_view_get_user_content_manager(view: Obj) -> Obj;
     fn webkit_web_view_load_html(view: Obj, html: *const c_char, base: *const c_char);
     fn webkit_user_content_manager_register_script_message_handler(
         manager: Obj,
@@ -268,7 +270,9 @@ impl Implementation for StudioView {
             .downcast()
             .expect("WebKitGTK 6");
         page.set_focusable(true);
-        let settings: Object = page.property("settings");
+        // SAFETY: both objects are borrowed from the live WebKitWebView. Its
+        // GObject "settings" property is write-only on WebKitGTK 6.
+        let settings: Object = unsafe { from_glib_none(webkit_web_view_get_settings(raw(&page))) };
         for prop in [
             "allow-file-access-from-file-urls",
             "allow-universal-access-from-file-urls",
@@ -279,7 +283,8 @@ impl Implementation for StudioView {
         ] {
             settings.set_property(prop, false);
         }
-        let manager: Object = page.property("user-content-manager");
+        let manager: Object =
+            unsafe { from_glib_none(webkit_web_view_get_user_content_manager(raw(&page))) };
         let host = Rc::new(Channel {
             page: page.clone(),
             events,
