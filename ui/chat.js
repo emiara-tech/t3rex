@@ -1,4 +1,5 @@
 import { markdown } from './markdown.js'
+import { composing, onReturn } from './keyboard.js'
 import { DraftBuffer } from '../src/draft.ts'
 import { decodeFrame } from '../src/t3/frames.ts'
 import { runtimeNames as modes, initialMode, supportedMode, validOptions } from '../src/t3/policy.ts'
@@ -445,11 +446,12 @@ export function createAgent(host, initial, post, dialogs, remote) {
     }
   }
   $('find').oninput = renderHistory
-  $('find').onkeydown = (e) => {
-    if (e.key === 'Enter') $('matches').querySelector('button')?.click()
-  }
+  onReturn($('find'), (e) => {
+    e.preventDefault()
+    $('matches').querySelector('button')?.click()
+  })
   root.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !composing(e)) {
       $('history').hidden = true
       edit.focus()
     }
@@ -853,12 +855,12 @@ export function createAgent(host, initial, post, dialogs, remote) {
       syncDraft()
     }
   }
-  edit.onkeydown = (e) => {
-    if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.altKey) {
+  onReturn(edit, (e) => {
+    if (!e.shiftKey && !e.altKey) {
       e.preventDefault()
       if (!$('send').disabled) dispatch('send')
     }
-  }
+  })
   for (const kind of ['send', 'register', 'steer', 'delegate', 'fork', 'older'])
     $(kind).onclick = () => dispatch(kind)
   $('stop').onclick = () => {

@@ -1,4 +1,5 @@
 import { el, icon, button } from './icons.js'
+import { onReturn } from './keyboard.js'
 
 export function panels(focus) {
   const shade = el('div', 'shade')
@@ -86,12 +87,12 @@ export function panels(focus) {
     input.value = initial
     input.setAttribute('aria-label', title)
     input.spellcheck = false
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter' && !e.isComposing && (!multi || e.metaKey || e.ctrlKey)) {
+    onReturn(input, (e) => {
+      if (!multi || e.metaKey || e.ctrlKey) {
         e.preventDefault()
         close(input.value)
       }
-    }
+    })
     panel.append(input)
     controls(panel, 'Cancel', affirm, () => close(input.value))
     input.focus()
@@ -202,10 +203,14 @@ export function panels(focus) {
       if (!rows.length) list.append(el('p', 'explanation', 'No matches'))
       mark(0, false)
     }
+    onReturn(input, (e) => {
+      e.preventDefault()
+      if (current[index]) close(current[index], false)
+    })
     keys = (e) => {
       if (e.key === 'ArrowDown') mark(index + 1, true)
       else if (e.key === 'ArrowUp') mark(index - 1, true)
-      else if (e.key === 'Enter' && !e.isComposing) {
+      else if (e.key === 'Enter' && e.target !== input) {
         if (current[index]) close(current[index], false)
       } else return false
       return true

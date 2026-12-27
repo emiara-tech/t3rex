@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { stopShell } from './fixtures/shell.ts'
+import { crashFixtureRenderer } from './fixtures/web-process.ts'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isolated, until } from './fixtures/connect.ts'
@@ -257,7 +258,39 @@ test(
       xdo('windowfocus', windowId, 'windowsize', windowId, '1340', '840')
     }
     await stageReached('terminal')
+    const compose = () =>
+      xdo(
+        'key',
+        '--delay',
+        '50',
+        'ctrl+shift+u',
+        '0',
+        '3',
+        'b',
+        'b',
+        'Return',
+        'dead_acute',
+        'e',
+        'ctrl+shift+u',
+        '1',
+        'f',
+        '3',
+        '3',
+        '1',
+        'Return',
+        'ctrl+shift+u',
+        '0',
+        '3',
+        'b',
+        'b',
+        'space',
+      )
     if (!mac) {
+      xdo('type', '--delay', '8', "printf 'composition=%s\\n' '")
+      compose()
+      xdo('type', "'")
+      xdo('key', 'Return')
+      await stageReached('terminal-compose')
       await setClipboard('printf \'cancel\' > "$HOME/never"\n')
       xdo('key', 'ctrl+shift+v')
       await stageReached('confirm')
@@ -360,6 +393,11 @@ test(
       xdo(...at(prompt), 'click', '1')
     }
     await stageReached('changes')
+    if (!mac) {
+      await stageReached('ime-ready')
+      compose()
+      await stageReached('ime-committed')
+    }
     const approval = await stageReached('approval')
     await snap('approval')
     if (!mac) xdo(...at(approval), 'click', '1')
@@ -399,6 +437,18 @@ test(
     await stageReached('claude')
     await stageReached('history')
     await stageReached('done')
+    if (!mac) {
+      crashFixtureRenderer(app)
+      const terminal = await stageReached('web-restored')
+      xdo(...at(terminal), 'click', '1')
+      xdo('type', '--delay', '6', 'printf "renderer=%s\\n" "$REATTACH"')
+      xdo('key', 'Return')
+      await stageReached('web-input')
+      const starts = (await readFile(records, 'utf8'))
+        .split('\n')
+        .filter((line) => line.includes('"name":"started"'))
+      assert.equal(starts.length, 2, 'Renderer recovery restarted the service')
+    }
     const list = await panes()
     assert.equal(list.filter((p) => p.kind === 'shell' && p.started).length, 2)
     assert.ok(

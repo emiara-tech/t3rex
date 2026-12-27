@@ -31,6 +31,7 @@ struct Screen {
     text: String,
     pid: Option<u32>,
     live: bool,
+    resets: usize,
 }
 
 impl Screen {
@@ -49,6 +50,7 @@ impl Screen {
             text: String::new(),
             pid: None,
             live: false,
+            resets: 0,
         };
         while !screen.live {
             screen.read()?;
@@ -63,7 +65,11 @@ impl Screen {
             Event::Attached { pid } => self.pid = Some(pid),
             Event::Live => self.live = true,
             Event::Exit { .. } => return Ok(false),
-            Event::Reset => self.text.clear(),
+            Event::Reset => {
+                self.resets += 1;
+                self.live = false;
+                self.text.clear();
+            }
             Event::Output { data } => self
                 .text
                 .push_str(&String::from_utf8_lossy(&STANDARD.decode(data)?)),
@@ -103,6 +109,62 @@ fn git(cwd: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn owner(id: Id, dir: &Path, home: &Path, shell_home: &Path) -> Result<Owner> {
+    Ok(Owner(
+        Command::new(env!("CARGO_BIN_EXE_t3rex-core"))
+            .args(["broker", &id.to_string(), "84", "28"])
+            .current_dir(dir)
+            .env_clear()
+            .env("HOME", shell_home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", "/bin/sh")
+            .env("T3REX_HOME", home)
+            .env("T3CODE_DEV_AUTH_TOKEN", "private-fixture")
+            .env("OSC7577_TOKEN", "private-fixture")
+            .env("LANG", "en_US.UTF-8")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()?,
+    ))
+}
+
+#[test]
+fn a_stalled_client_gets_a_bounded_replay_and_the_shell_stays_responsive() -> Result<()> {
+    let root = tempdir()?;
+    let home = root.path().join("profile");
+    let (_store, mut book, _) = Store::open(home.clone())?;
+    let id = book.open(root.path().to_owned(), false);
+    let mut process = owner(id, root.path(), &home, root.path())?;
+    let mut screen = Screen::attach(id)?;
+    let pid = screen.pid;
+    screen.command("stty -echo; export CHECK=preserved; printf 'test-%s\\n' ready")?;
+    screen.until("test-ready")?;
+    // Leave the socket unread while producing well over the replay budget.
+    // File creation is independent evidence that the shell was not blocked.
+    screen
+        .command("yes abcdefghijklmnop | head -n 800000; printf 'flood-done\\n'; : > complete")?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !root.path().join("complete").exists() {
+        ensure!(Instant::now() < deadline, "The PTY stopped draining.");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    while screen.resets == 0 || !screen.live || !screen.text.contains("flood-done") {
+        ensure!(screen.read()?, "PTY ended before replay finished.");
+    }
+    assert!(!screen.text.contains("test-ready"));
+    assert!(screen.text.len() <= (8 << 20) + 65536);
+    let mut resumed = Screen::attach(id)?;
+    assert_eq!(resumed.pid, pid);
+    assert!(resumed.text.len() <= 8 << 20);
+    assert!(resumed.text.contains("flood-done"));
+    resumed.text.clear();
+    resumed.command("printf 'still-%s\\n' \"$CHECK\"; exit")?;
+    resumed.until("still-preserved")?;
+    while resumed.read()? {}
+    assert!(process.0.wait()?.success());
+    Ok(())
+}
+
 #[test]
 fn resize_detach_and_pipe_a_real_diff_without_sending() -> Result<()> {
     let root = tempdir()?;
@@ -128,22 +190,7 @@ fn resize_detach_and_pipe_a_real_diff_without_sending() -> Result<()> {
     let home = path.join("profile");
     let (mut store, mut book, _) = Store::open(home.clone())?;
     let id = book.open(dir.clone(), false);
-    let mut owner = Owner(
-        Command::new(env!("CARGO_BIN_EXE_t3rex-core"))
-            .args(["broker", &id.to_string(), "84", "28"])
-            .current_dir(&dir)
-            .env_clear()
-            .env("HOME", &path)
-            .env("PATH", "/usr/bin:/bin")
-            .env("SHELL", "/bin/sh")
-            .env("T3REX_HOME", home)
-            .env("T3CODE_DEV_AUTH_TOKEN", "private-fixture")
-            .env("OSC7577_TOKEN", "private-fixture")
-            .env("LANG", "en_US.UTF-8")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()?,
-    );
+    let mut owner = owner(id, &dir, &home, &path)?;
     let mut screen = Screen::attach(id)?;
     let pid = screen.pid.context("No shell pid")?;
     screen.command("stty -echo; printf 'ready %s\\n' go")?;

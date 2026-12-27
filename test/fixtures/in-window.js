@@ -50,6 +50,8 @@
       row.textContent.includes(word),
     )
   async function terminal() {
+    await until('composed characters in shell', () => terminalRow('composition=λé🌱λ'))
+    report('terminal-compose')
     const preview = () => document.querySelector('.paste-preview')?.textContent
     await until('clipboard review', () => preview()?.includes('never') && preview().includes('↵'))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
@@ -125,6 +127,27 @@
     report('context')
   }
   try {
+    await until('workspace layout', () => tile('shell'))
+    if (!mac && agent()) {
+      const replay = () =>
+        [...document.querySelectorAll('.tile[data-kind="shell"]')].find((el) =>
+          el.querySelector('.xterm-rows')?.textContent.includes('scroll-row-31000'),
+        )
+      await until(
+        'restored conversation and terminal after WebKit exit',
+        () =>
+          replay() &&
+          find('#rows')?.textContent.includes('hidden turn') &&
+          find('#prompt')?.value === 'Saved, unsent ✓' &&
+          !find('#send').disabled,
+      )
+      report('web-restored', point(replay().querySelector('.xterm-screen')))
+      await until('shell after renderer restart', () =>
+        replay()?.querySelector('.xterm-rows')?.textContent.includes('renderer=alive'),
+      )
+      report('web-input')
+      return
+    }
     await until('rendered terminal', () =>
       tile('shell')?.querySelector('.xterm-rows')?.textContent.includes('shell-ready'),
     )
@@ -249,6 +272,13 @@
       throw Error('Wrong checkout diff baseline')
     report('changes')
     key('Escape')
+    if (!mac) {
+      input('Keep unsent ')
+      report('ime-ready')
+      await until('composed characters in draft', () => find('#prompt').value === 'Keep unsent λé🌱λ')
+      if (find('#activity').textContent) throw Error('GTK composition submitted a turn')
+      report('ime-committed')
+    }
     input('check-approval')
     const prompt = find('#prompt')
     prompt.dispatchEvent(

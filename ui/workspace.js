@@ -2,6 +2,7 @@ import { createAgent } from './chat.js'
 import { createTerminal } from './terminal.js'
 import { el, icon, button } from './icons.js'
 import { panels } from './panels.js'
+import { commitCharacter, composing } from './keyboard.js'
 
 const $ = (id) => document.getElementById(id)
 const desk = $('desk')
@@ -1049,9 +1050,9 @@ function handlePrefix(e, k) {
   return true
 }
 function keyAction(e, predict = false) {
+  if (composing(e)) return false
   const k = e.key.toLowerCase()
   if (dialogs.active) return predict || dialogs.key(e)
-  if (e.isComposing) return false
   if (prefix || repeat) return predict || handlePrefix(e, k)
   const invoke = (fn) => {
     if (!predict) fn()
@@ -1090,6 +1091,7 @@ function reserved(e) {
   if (e.type === 'keyup') return false
   return keyAction(e, true)
 }
+window.addEventListener('keypress', commitCharacter, true)
 window.addEventListener(
   'keydown',
   (e) => {
