@@ -1,3 +1,5 @@
+mod control;
+mod mcp;
 mod media;
 mod remote;
 mod studio;
@@ -39,13 +41,20 @@ fn run() -> Result<()> {
         }
         Some("remote-v1") => remote::serve(),
         Some("agent") => store::agent(args),
+        Some("mcp") => mcp::serve(),
+        Some("connect") => mcp::connect(true),
+        Some("disconnect") => mcp::connect(false),
+        Some("-h" | "--help" | "help") => {
+            println!("{}", mcp::help(Path::new(&first)));
+            Ok(())
+        }
         Some("broker") => {
             let id = args.next().context("Pane required.")?.parse()?;
             let cols = args.next().context("Columns required.")?.parse()?;
             let rows = args.next().context("Rows required.")?.parse()?;
             pty::serve(id, pty::Size { cols, rows })
         }
-        _ => bail!("Use agent --help from a T3Rex shell."),
+        _ => bail!("Use t3rex --help or agent --help from a T3Rex shell."),
     }
 }
 

@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes'
 import { awaitCharacter, composing, onReturn } from './keyboard.js'
+import { locate, reach, reader } from '../src/reading.ts'
 
 function node(tag, name, text) {
   const el = document.createElement(tag)
@@ -201,6 +202,32 @@ export function createTerminal(host, id, api) {
   }
   const observer = new ResizeObserver(layout)
   observer.observe(surface)
+  const passages = reader(term)
+  /** The cells of the terminal in pixels, from the corner of the pane. */
+  function grid() {
+    const screen = surface.querySelector('.xterm-screen')?.getBoundingClientRect()
+    if (!screen?.width) return
+    const { left, top } = host.getBoundingClientRect()
+    return {
+      left: screen.left - left,
+      top: screen.top - top,
+      width: screen.width / term.cols,
+      height: screen.height / term.rows,
+    }
+  }
+  /** Where some rows are, in pixels below the top of the pane. Null when they are out of view. */
+  function place(row, count) {
+    const cells = grid()
+    const first = row - term.buffer.active.viewportY
+    if (!cells || first < 0 || first + count > term.rows) return null
+    const top = cells.top + first * cells.height
+    return { top, bottom: top + count * cells.height }
+  }
+  // Texts that agents point at. A new width moves them to other cells.
+  const pointers = new Set()
+  const point = () => pointers.forEach((pointer) => pointer.draw())
+  term.onResize(point)
+  term.buffer.onBufferChange(point)
   function receive(event) {
     switch (event.type) {
       case 'attached':
@@ -235,6 +262,7 @@ export function createTerminal(host, id, api) {
           live = true
           post({ op: 'size', size: size() })
           api.status('Running')
+          point()
         })
         break
       }
@@ -292,6 +320,73 @@ export function createTerminal(host, id, api) {
     clear() {
       term.clear()
     },
+    /** What an agent reads here, once everything that arrived is on the screen. */
+    read({ mark, ...ask }) {
+      return new Promise((resolve) =>
+        term.write('', () => {
+          if (disposed) return resolve(undefined)
+          resolve({
+            ...passages.read(ask),
+            bracketed: term.modes.bracketedPasteMode,
+            appKeys: term.modes.applicationCursorKeysMode,
+            mark: mark ? passages.mark(ask.typed) : null,
+          })
+        }),
+      )
+    },
+    /** Set off a text. The highlight stays with it while the terminal scrolls. */
+    point(text) {
+      let rows = []
+      const erase = () => rows.forEach((row) => row.dispose())
+      const pointer = {
+        draw() {
+          erase()
+          const buffer = term.buffer.active
+          rows = locate(buffer, term.rows, text).map(({ row, x, width }) => {
+            const marker = term.registerMarker(row - buffer.baseY - buffer.cursorY)
+            const color = { backgroundColor: '#51478a', foregroundColor: '#ffffff' }
+            term.registerDecoration({ marker, x, width, ...color })
+            return marker
+          })
+        },
+        /** Whether the text is still in the terminal. */
+        get found() {
+          return rows.length > 0 && !rows[0].isDisposed
+        },
+        place: () => (pointer.found ? place(rows[0].line, rows.length) : null),
+        reveal() {
+          const top = Math.max(0, rows[0].line - Math.floor(term.rows / 3))
+          // After a resize xterm counts one scroll from where the view was before. That puts it
+          // right, so the second one arrives.
+          term.scrollToLine(top)
+          term.scrollToLine(top)
+        },
+        dispose() {
+          pointers.delete(pointer)
+          erase()
+        },
+      }
+      pointers.add(pointer)
+      pointer.draw()
+      return pointer
+    },
+    /** Where the person types. */
+    prompt() {
+      const { baseY, cursorY } = term.buffer.active
+      return place(baseY + cursorY, 1)
+    },
+    /** Where the text between two heights ends, in pixels from the left of the pane. */
+    edge(top, bottom) {
+      const cells = grid()
+      const { active: buffer } = term.buffer
+      const row = (y) => buffer.viewportY + Math.max(0, (y - cells.top) / cells.height)
+      const from = Math.floor(row(top)),
+        to = Math.ceil(row(bottom)),
+        cursor = buffer.baseY + buffer.cursorY
+      const typed = cursor >= from && cursor < to ? buffer.cursorX + 1 : 0
+      return cells.left + Math.max(reach(buffer, from, to), typed) * cells.width
+    },
+    drawn: (then) => term.onRender(then),
     reconnect() {
       mounted = false
       live = false

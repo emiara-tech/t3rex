@@ -3,6 +3,7 @@ import { onReturn } from './keyboard.js'
 import { resetEditing } from './editing.js'
 import { threadHistory } from './history.js'
 import { DraftBuffer } from '../src/draft.ts'
+import { heading, recall } from '../src/reading.ts'
 import { decodeFrame } from '../src/t3/frames.ts'
 import { runtimeNames as modes, initialMode, supportedMode, validOptions } from '../src/t3/policy.ts'
 import template from './chat.html'
@@ -494,18 +495,7 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
       case 'file_search':
       case 'reasoning': {
         const detail = node('details')
-        detail.append(
-          node(
-            'summary',
-            (row.status === 'failed' ? '! ' : '') +
-              (row.title ||
-                row.fileName ||
-                row.toolName ||
-                row.description ||
-                (row.type === 'command_execution' && row.input?.split('\n', 1)[0].slice(0, 160)) ||
-                row.type.replaceAll('_', ' ')),
-          ),
-        )
+        detail.append(node('summary', (row.status === 'failed' ? '! ' : '') + heading(row)))
         const text = [
           row.input,
           row.diffStr,
@@ -1010,6 +1000,12 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
       review.scrollIntoView({ block: 'nearest' })
     },
     draft,
+    /** The latest messages, for an agent in another pane. A draft is not one of them. */
+    read: async (ask) => recall(state?.rows ?? [], ask),
+    selected() {
+      const range = selectedRange()
+      return range ? document.getSelection().toString() || range.toString() : ''
+    },
     detach() {
       detached = true
       receive({ kind: 'offline', message: 'Disconnected from workspace.' })

@@ -36,3 +36,7 @@ lto = "thin"
 [[test]]
 name = "pty"
 path = "test/pty.rs"
+
+[[test]]
+name = "agents"
+path = "test/agents.rs"

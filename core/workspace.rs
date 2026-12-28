@@ -31,6 +31,19 @@ pub enum Place {
     Here,
 }
 
+/// What agents may do in a pane.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// Read it. In a shell, also type a command that waits for the person's Return.
+    #[default]
+    Suggest,
+    /// Run commands and type into programs. The shells agents open for their work start here.
+    Run,
+    /// Only see that it exists.
+    Hidden,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct Pane {
     pub id: Id,
@@ -47,6 +60,11 @@ pub struct Pane {
     pub preferences: Option<serde_json::Value>,
     #[serde(default)]
     pub started: bool,
+    #[serde(default)]
+    pub agents: Access,
+    /// The pane whose agent opened this one.
+    #[serde(default)]
+    pub opener: Option<Id>,
 }
 
 impl Pane {
@@ -65,6 +83,8 @@ impl Pane {
             unconfirmed: false,
             preferences: None,
             started: false,
+            agents: Access::default(),
+            opener: None,
         }
     }
 
@@ -90,6 +110,16 @@ fn label(folder: &Path) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or("/")
         .to_owned()
+}
+
+fn tidy(name: &str) -> Option<String> {
+    let text: String = name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect();
+    (!text.is_empty()).then_some(text)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -174,6 +204,9 @@ pub struct Book {
     // Inbox identifiers make a crash between atomic save and unlink idempotent.
     #[serde(default)]
     pub handoffs: Vec<Id>,
+    /// The person has asked agents to leave the window alone.
+    #[serde(default)]
+    pub paused: bool,
 }
 
 impl Default for Book {
@@ -186,6 +219,7 @@ impl Default for Book {
             panes: BTreeMap::new(),
             closed: vec![],
             handoffs: vec![],
+            paused: false,
         }
     }
 }
@@ -247,6 +281,13 @@ pub enum Edit {
     },
     Reopen {
         id: Option<Id>,
+    },
+    Agents {
+        id: Id,
+        access: Access,
+    },
+    Pause {
+        on: bool,
     },
 }
 
@@ -456,6 +497,109 @@ impl Book {
         Ok(id)
     }
 
+    /// Make a change on an agent's behalf. The person's session, tab, focus and zoom
+    /// stay as they are wherever those panes still exist.
+    pub fn aside<T>(&mut self, change: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let before = self.clone();
+        let result = change(self)?;
+        for session in &mut self.sessions {
+            let Some(old) = before.sessions.iter().find(|s| s.id == session.id) else {
+                continue;
+            };
+            if session.tabs.iter().any(|t| t.id == old.active) {
+                session.active = old.active;
+            }
+            for tab in &mut session.tabs {
+                if let Some(old) = old.tabs.iter().find(|t| t.id == tab.id)
+                    && tab.tree.contains(old.focus)
+                {
+                    tab.focus = old.focus;
+                    tab.zoom = old.zoom && matches!(tab.tree, Tree::Split { .. });
+                }
+            }
+        }
+        if self.sessions.iter().any(|s| Some(s.id) == before.active) {
+            self.active = before.active;
+        }
+        // Their keyboard stays in the same pane, also when that is in another tab now.
+        if let Some(here) = before.current().filter(|&id| self.locate(id).is_some()) {
+            self.focus(here)?;
+        }
+        Ok(result)
+    }
+
+    /// Give a tab a new shape. Panes from other tabs in the session move in. A pane that is
+    /// already there has to be part of the shape, so none can vanish by omission.
+    pub fn reshape(&mut self, session: Id, tab: Option<Id>, tree: Tree) -> Result<()> {
+        let ids = tree.ids();
+        let named: HashSet<_> = ids.iter().copied().collect();
+        ensure!(named.len() == ids.len(), "Name each pane once.");
+        let s = self
+            .sessions
+            .iter()
+            .position(|s| s.id == session)
+            .context("Session is gone.")?;
+        ensure!(
+            ids.iter()
+                .all(|&id| self.locate(id).is_some_and(|at| at.0 == s)),
+            "Use open panes from this session."
+        );
+        let session = &mut self.sessions[s];
+        let target = match tab {
+            Some(id) => {
+                let tab = session
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .context("Tab has closed.")?;
+                ensure!(
+                    tab.tree.ids().iter().all(|id| named.contains(id)),
+                    "Name every pane in the tab."
+                );
+                id
+            }
+            None => {
+                let tab = Tab::new(ids[0]);
+                let id = tab.id;
+                session.tabs.push(tab);
+                id
+            }
+        };
+        session.tabs.retain_mut(|tab| {
+            if tab.id == target {
+                return true;
+            }
+            for &id in &ids {
+                if tab.tree.contains(id) {
+                    let Some(rest) = tab.tree.clone().without(id) else {
+                        return false;
+                    };
+                    tab.tree = rest;
+                }
+            }
+            if !tab.tree.contains(tab.focus) {
+                tab.focus = tab.tree.ids()[0];
+                tab.zoom = false;
+            }
+            tab.zoom &= matches!(tab.tree, Tree::Split { .. });
+            true
+        });
+        let tab = session.tabs.iter_mut().find(|t| t.id == target).unwrap();
+        tab.tree = tree;
+        tab.zoom &= matches!(tab.tree, Tree::Split { .. });
+        if !session.tabs.iter().any(|t| t.id == session.active) {
+            session.active = target;
+        }
+        Ok(())
+    }
+
+    /// Name the tab that holds a pane.
+    pub fn entitle(&mut self, id: Id, name: &str) -> Result<()> {
+        let (s, t) = self.locate(id).context("Pane is no longer open.")?;
+        self.sessions[s].tabs[t].name = tidy(name);
+        Ok(())
+    }
+
     fn remove(&mut self, id: Id, remember: bool) -> Result<()> {
         let (s, t) = self.locate(id).context("Pane is already closed.")?;
         let session = &mut self.sessions[s];
@@ -562,6 +706,15 @@ impl Book {
                 self.active = Some(id);
             }
             Edit::Reopen { id } => self.reopen(id)?,
+            Edit::Agents { id, access } => {
+                let pane = self.panes.get_mut(&id).context("Pane is gone.")?;
+                ensure!(
+                    pane.kind == Kind::Shell || access != Access::Run,
+                    "Agents cannot write in a conversation."
+                );
+                pane.agents = access;
+            }
+            Edit::Pause { on } => self.paused = on,
             Edit::Focus { id } => self.focus(id)?,
             Edit::Close { id } => self.remove(id, true)?,
             Edit::Move { id, target, edge } => {
@@ -673,20 +826,11 @@ impl Book {
                 name,
                 session: project,
             } => {
-                let text: String = name
-                    .trim()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(100)
-                    .collect();
+                let name = tidy(&name);
                 if project {
-                    session.name = if text.is_empty() {
-                        label(&session.root)
-                    } else {
-                        text
-                    };
+                    session.name = name.unwrap_or_else(|| label(&session.root));
                 } else {
-                    tab.name = (!text.is_empty()).then_some(text);
+                    tab.name = name;
                 }
             }
             _ => bail!("Unknown edit"),

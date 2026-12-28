@@ -5,6 +5,7 @@ import { copyFile, cp, chmod, mkdir, readFile, rename, symlink, writeFile } from
 import { existsSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { callTool } from './fixtures/agent.ts'
 import { stopShell } from './fixtures/shell.ts'
 import { crashFixtureRenderer } from './fixtures/web-process.ts'
 import { once } from 'node:events'
@@ -500,6 +501,29 @@ test(
         .split('\n')
         .filter((line) => line.includes('"name":"started"'))
       assert.equal(starts.length, 2, 'Renderer recovery restarted the service')
+      const thread = (await panes()).find((p) => p.kind === 'agent' && p.draft)!.thread
+      const share = (tool: string, input: object) =>
+        callTool(
+          join(profile, 'bin/t3rex'),
+          { HOME: root, T3REX_HOME: profile, T3CODE_THREAD_ID: thread },
+          tool,
+          input,
+        )
+      assert.match(await share('look', {}), /^You are [^]*renderer=alive/)
+      const suggestion = share('suggest', { command: 'echo "agents=$((40+2))"' })
+      await stageReached('suggested')
+      await snap('suggestion')
+      xdo('key', 'Return')
+      const ran = await suggestion
+      assert.match(ran, /^The person ran it[^]*\n\nagents=42\n/)
+      const pane = ran.match(/Finished in (\w+)/)?.[1]
+      const choices = ['Keep it', 'Drop it']
+      const question = share('point', { pane, text: 'agents=42', note: 'What about this?', choices })
+      await stageReached('asked')
+      await snap('question')
+      xdo('key', '--delay', '50', 'ctrl+b', 'i', '2')
+      assert.match(await question, /The person chose "Drop it"/)
+      await stageReached('answered')
     }
     const list = await panes()
     assert.equal(list.filter((p) => p.kind === 'shell' && p.started).length, 2)

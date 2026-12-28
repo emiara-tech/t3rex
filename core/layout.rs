@@ -1,7 +1,11 @@
 //! Pane identity is independent of placement. A leaf is just a stable key.
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    iter::Peekable,
+    vec::IntoIter,
+};
 use uuid::Uuid;
 
 pub type Id = Uuid;
@@ -331,6 +335,152 @@ impl Tree {
                 second.flip(key, rotate);
             }
         }
+    }
+
+    /// The tab as a person would jot it down, such as `4b2a 60% | (9c1e / 77d0)`.
+    /// `|` is side by side and `/` is stacked. Shares appear when they are uneven.
+    pub fn sketch(&self, name: &impl Fn(Id) -> String) -> String {
+        let axis = match self {
+            Self::Pane { id } => return name(*id),
+            Self::Split { axis, .. } => *axis,
+        };
+        let mut parts = vec![];
+        self.shares(axis, 100., &mut parts);
+        let even = 100. / parts.len() as f64;
+        let uneven = parts.iter().any(|(_, share)| (share - even).abs() > 3.);
+        let parts: Vec<_> = parts
+            .into_iter()
+            .map(|(part, share)| {
+                let mut text = part.sketch(name);
+                if matches!(part, Self::Split { .. }) {
+                    text = format!("({text})");
+                }
+                if uneven {
+                    text += &format!(" {share:.0}%");
+                }
+                text
+            })
+            .collect();
+        parts.join(if axis == Axis::X { " | " } else { " / " })
+    }
+
+    fn shares<'a>(&'a self, along: Axis, share: f64, parts: &mut Vec<(&'a Self, f64)>) {
+        match self {
+            Self::Split {
+                axis,
+                ratio,
+                first,
+                second,
+                ..
+            } if *axis == along => {
+                first.shares(along, share * ratio, parts);
+                second.shares(along, share * (1. - ratio), parts);
+            }
+            _ => parts.push((self, share)),
+        }
+    }
+
+    /// Read a sketch back. `find` turns each name into a pane.
+    pub fn from_sketch(text: &str, find: &impl Fn(&str) -> Result<Id>) -> Result<Self> {
+        ensure!(text.len() <= 2000, "That layout is too long.");
+        let mut depth = 0;
+        for mark in text.chars() {
+            depth += i32::from(mark == '(') - i32::from(mark == ')');
+            ensure!(depth <= 24, "That layout is nested too deeply.");
+        }
+        let mut words = vec![];
+        for part in text.split_whitespace() {
+            let mut rest = part;
+            while let Some(first) = rest.chars().next() {
+                let end = match first {
+                    '|' | '/' | '(' | ')' => 1,
+                    _ => rest.find(['|', '/', '(', ')']).unwrap_or(rest.len()),
+                };
+                words.push(rest[..end].to_owned());
+                rest = &rest[end..];
+            }
+        }
+        let mut words = words.into_iter().peekable();
+        let (tree, _) = Self::parts(&mut words, Axis::X, find)?;
+        if let Some(extra) = words.next() {
+            bail!("Unexpected {extra} in the layout.");
+        }
+        Ok(tree)
+    }
+
+    fn parts(
+        words: &mut Peekable<IntoIter<String>>,
+        axis: Axis,
+        find: &impl Fn(&str) -> Result<Id>,
+    ) -> Result<(Self, Option<f64>)> {
+        let mark = if axis == Axis::X { "|" } else { "/" };
+        let mut parts = vec![];
+        loop {
+            parts.push(if axis == Axis::X {
+                Self::parts(words, Axis::Y, find)?
+            } else {
+                Self::part(words, find)?
+            });
+            if words.next_if(|word| word == mark).is_none() {
+                break;
+            }
+        }
+        if parts.len() == 1 {
+            return Ok(parts.remove(0));
+        }
+        let given: f64 = parts.iter().filter_map(|(_, share)| *share).sum();
+        let open = parts.iter().filter(|(_, share)| share.is_none()).count();
+        ensure!(
+            open == 0 || given < 100.,
+            "The shares in a row add up to more than 100%."
+        );
+        let rest = (100. - given) / open.max(1) as f64;
+        // Nest to the right. Each divider holds its first part's share of what is left.
+        let mut parts = parts
+            .into_iter()
+            .rev()
+            .map(|(tree, share)| (tree, share.unwrap_or(rest)));
+        let (mut tree, mut total) = parts.next().context("Name at least one pane.")?;
+        for (first, share) in parts {
+            total += share;
+            tree = Self::Split {
+                id: Id::new_v4(),
+                axis,
+                ratio: (share / total).clamp(0.02, 0.98),
+                first: Box::new(first),
+                second: Box::new(tree),
+            };
+        }
+        Ok((tree, None))
+    }
+
+    fn part(
+        words: &mut Peekable<IntoIter<String>>,
+        find: &impl Fn(&str) -> Result<Id>,
+    ) -> Result<(Self, Option<f64>)> {
+        let word = words.next().context("The layout ends too early.")?;
+        let tree = match word.as_str() {
+            "(" => {
+                let (tree, _) = Self::parts(words, Axis::X, find)?;
+                ensure!(
+                    words.next().as_deref() == Some(")"),
+                    "Close the parentheses in the layout."
+                );
+                tree
+            }
+            "|" | "/" | ")" => bail!("Expected a pane before {word} in the layout."),
+            name => Self::leaf(find(name)?),
+        };
+        let Some(share) = words.next_if(|word| word.ends_with('%')) else {
+            return Ok((tree, None));
+        };
+        let share: f64 = share
+            .trim_end_matches('%')
+            .parse()
+            .ok()
+            .filter(|share| (1. ..=99.).contains(share))
+            .context("Give shares from 1% to 99%.")?;
+        Ok((tree, Some(share)))
     }
 
     fn minimum(&self, along: Axis) -> f64 {

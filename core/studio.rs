@@ -1,7 +1,10 @@
 //! Line-oriented desktop service. Layout and persistence stay here. Node owns
 //! T3 protocol I/O. Neither the web content nor the PTYs receive T3 credentials.
+mod agents;
+mod calls;
+use crate::control;
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -23,12 +26,15 @@ use t3rex_core::{
 };
 
 type Tx = SyncSender<Incoming>;
+type Job = Box<dyn FnOnce(&mut Studio<'_>) + Send>;
 enum Incoming {
     Page(String),
     Term(Id, Id, Event),
     Gone(Id, Id),
     Bridge(Id, Value),
     Offline(Id),
+    /// A step of an agent's call. Its own thread waits, so this one never has to.
+    Job(Job),
     End,
 }
 
@@ -110,9 +116,20 @@ enum Op {
     Browse {
         url: String,
     },
+    Seen {
+        ticket: Id,
+        seen: agents::Seen,
+    },
+    Answer {
+        note: Id,
+        choice: Option<usize>,
+    },
+    Connect {
+        source: Id,
+    },
 }
 
-fn emit(value: Value) -> Result<()> {
+fn emit(value: impl Serialize) -> Result<()> {
     let mut out = BufWriter::new(io::stdout().lock());
     serde_json::to_writer(&mut out, &value)?;
     out.write_all(b"\n")?;
@@ -128,6 +145,11 @@ struct Terminal {
     generation: Id,
     stream: UnixStream,
     pid: Option<u32>,
+    /// Earlier output has been replayed.
+    live: bool,
+    /// How much has arrived, and when.
+    output: u64,
+    heard: Instant,
 }
 
 impl Drop for Terminal {
@@ -236,6 +258,13 @@ struct Studio<'a> {
     retry_files: HashMap<PathBuf, Instant>,
     // Sent text is cleared only when the matching request is accepted.
     submissions: HashMap<Id, (String, String)>,
+    agents: agents::Agents,
+}
+
+impl Drop for Studio<'_> {
+    fn drop(&mut self) {
+        self.take_back();
+    }
 }
 
 impl Studio<'_> {
@@ -251,6 +280,7 @@ impl Studio<'_> {
 
     fn save(&mut self, next: Book) -> Result<()> {
         self.store.save(&next)?;
+        self.agents.moved(self.book.current(), next.current());
         self.book = next;
         Ok(())
     }
@@ -298,7 +328,9 @@ impl Studio<'_> {
     fn changed(&mut self, focus: bool) -> Result<()> {
         self.terms.retain(|id, _| self.book.locate(*id).is_some());
         self.media.retain(|id, _| self.book.locate(*id).is_some());
+        self.tidy();
         self.snapshot(focus)?;
+        self.show()?;
         self.connect_agents()
     }
 
@@ -330,6 +362,7 @@ impl Studio<'_> {
             self.save(book)?;
             s
         } else {
+            self.agents.ended(id);
             return terminal(
                 id,
                 Event::Exit {
@@ -359,8 +392,12 @@ impl Studio<'_> {
                 generation,
                 stream,
                 pid: None,
+                live: false,
+                output: 0,
+                heard: Instant::now(),
             },
         );
+        self.agents.started(id);
         Ok(())
     }
 
@@ -368,11 +405,19 @@ impl Studio<'_> {
         let Some(t) = self.terms.get_mut(&id).filter(|t| t.generation == gen_id) else {
             return Ok(());
         };
-        if let Event::Attached { pid } = event {
-            t.pid = Some(pid)
-        }
-        if matches!(event, Event::Exit { .. }) {
-            self.terms.remove(&id);
+        match &event {
+            Event::Attached { pid } => t.pid = Some(*pid),
+            Event::Output { data } => {
+                t.output += data.len() as u64;
+                t.heard = Instant::now();
+            }
+            Event::Live => t.live = true,
+            Event::Reset => t.live = false,
+            Event::Exit { .. } => {
+                self.terms.remove(&id);
+                self.agents.ended(id);
+                self.show()?;
+            }
         }
         terminal(id, event)
     }
@@ -545,6 +590,7 @@ impl Studio<'_> {
                 self.save(next)?;
                 self.snapshot(false)?;
             }
+            self.introduce(id, &data)?;
             if let Some(root) = root.filter(|v| !v.is_null()) {
                 let root: crate::media::Root = serde_json::from_value(root)?;
                 let pane = &self.book.panes[&id];
@@ -582,6 +628,7 @@ impl Studio<'_> {
             Op::Projects => self.list_projects(),
             Op::Sync => {
                 self.terms.clear();
+                self.agents.forget_view();
                 if let Some(b) = &mut self.bridge {
                     b.send(json!({"kind":"sync"}))?;
                 }
@@ -594,6 +641,7 @@ impl Studio<'_> {
             }
             Op::Mount { id, size, restart } => {
                 if let Err(e) = self.mount(id, size, restart) {
+                    self.agents.ended(id);
                     terminal(
                         id,
                         Event::Exit {
@@ -604,6 +652,7 @@ impl Studio<'_> {
                 Ok(())
             }
             Op::Input { id, text } => {
+                self.typed(id, &text)?;
                 let t = self.terms.get(&id).context("Terminal disconnected.")?;
                 pty::send(&t.stream, &Request::Input { text })
             }
@@ -665,6 +714,23 @@ impl Studio<'_> {
                 .context("Connect to the checkout to show this file.")?
                 .reveal(&path),
             Op::Browse { url } => crate::media::browse(&url),
+            Op::Seen { ticket, seen } => {
+                if let Some(call) = self.agents.looks.remove(&ticket) {
+                    let _ = call.try_send(seen);
+                }
+                Ok(())
+            }
+            Op::Answer { note, choice } => self.answered(note, choice),
+            Op::Connect { source } => {
+                ensure!(!self.book.paused, "Let agents back in first.");
+                let mut next = self.book.clone();
+                let folder = self.folder(source)?;
+                let id = next.insert(source, Kind::Shell, Place::Split, folder, "")?;
+                self.save(next)?;
+                self.changed(true)?;
+                calls::invite(&self.tx, id);
+                Ok(())
+            }
             other => {
                 let mut next = self.book.clone();
                 let mut focus = true;
@@ -704,6 +770,8 @@ impl Studio<'_> {
                                 | Edit::Rename { .. }
                                 | Edit::Focus { .. }
                                 | Edit::Reorder { .. }
+                                | Edit::Agents { .. }
+                                | Edit::Pause { .. }
                         );
                         if let Edit::Close { id } = &edit {
                             ensure!(
@@ -738,7 +806,9 @@ impl Studio<'_> {
                     }
                     _ => unreachable!(),
                 }
+                let losses = self.losses(&next);
                 self.save(next)?;
+                self.tell(losses);
                 self.changed(focus)
             }
         }
@@ -789,8 +859,10 @@ impl Studio<'_> {
             .take(128)
             .collect::<Vec<_>>();
         for file in pending {
+            let from = self.book.current();
             match self.store.deliver(&mut self.book, &file) {
                 Ok(delivered) => {
+                    self.agents.moved(from, self.book.current());
                     self.retry_files.remove(&file);
                     if delivered.is_some() {
                         self.changed(true)?;
@@ -836,6 +908,10 @@ impl Studio<'_> {
                         "T3 adapter stopped. Your draft is stored locally. Reconnecting…",
                     )?;
                 }
+                Ok(())
+            }
+            Incoming::Job(work) => {
+                work(self);
                 Ok(())
             }
             Incoming::End => Ok(()),
@@ -889,12 +965,20 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
         tx,
         retry_files: HashMap::new(),
         submissions: HashMap::new(),
+        agents: agents::Agents::default(),
     };
     app.store.save(&app.book)?;
     app.changed(true)?;
     if recovered {
         notify("Restored the previous workspace after a damaged save. The original was kept.")?;
     }
+    let calls = app.tx.clone();
+    let _door = control::open(&app.store.dir, move |call, gone| {
+        calls::answer(&calls, call, gone)
+    })
+    .inspect_err(|e| {
+        let _ = notify(format!("Agents cannot reach this window. {e}"));
+    });
     let mut tick = Instant::now();
     loop {
         if tick.elapsed() >= Duration::from_millis(220) {
@@ -902,6 +986,7 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
             if let Err(e) = app.inbox() {
                 notify(e.to_string())?;
             }
+            app.check_secrets()?;
             if app
                 .projects
                 .is_some_and(|(_, start)| start.elapsed() > Duration::from_secs(30))

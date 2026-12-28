@@ -1,4 +1,5 @@
 use super::{layout::*, workspace::*};
+use anyhow::Context;
 use std::{collections::BTreeSet, fs, path::Path};
 
 fn size() -> Rect {
@@ -229,6 +230,121 @@ fn sessions_and_tabs_keep_their_active_ids_on_reorder_and_rename() {
 }
 
 #[test]
+fn a_layout_reads_back_the_way_it_is_written() {
+    let ids: Vec<_> = (0..5).map(|_| Id::new_v4()).collect();
+    let name = |id| "abcde"[ids.iter().position(|&i| i == id).unwrap()..][..1].to_owned();
+    let read = |text: &str| {
+        let find = |name: &str| "abcde".find(name).map(|i| ids[i]).context("Unknown pane.");
+        Tree::from_sketch(text, &find).map(|tree| tree.sketch(&name))
+    };
+    for text in [
+        "a",
+        "a | b",
+        "a / b / c",
+        "a 60% | (b / c) 40%",
+        "a 20% / b 50% / c 30%",
+        "(a | b) / (c | (d / e))",
+    ] {
+        assert_eq!(read(text).unwrap(), text);
+    }
+    for (short, full) in [
+        ("((a|b))", "a | b"),
+        ("a/b|c", "(a / b) | c"),
+        ("a 60% | b", "a 60% | b 40%"),
+        ("a | (b | c)", "a 50% | b 25% | c 25%"),
+        ("a 90% | b 90%", "a | b"),
+    ] {
+        assert_eq!(read(short).unwrap(), full);
+    }
+    let deep = "(".repeat(30) + "a" + &")".repeat(30);
+    for wrong in [
+        "",
+        "x",
+        "a b",
+        "a |",
+        "| a",
+        "(a | b",
+        "a | b)",
+        "a 0% | b",
+        "a 60% | b 50% | c",
+        &deep,
+    ] {
+        assert!(read(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_layout_changes_around_the_person() {
+    let (mut book, a, agent, below) = sample();
+    edit(&mut book, Edit::Focus { id: a });
+    edit(&mut book, Edit::Zoom);
+    let (session, tab) = (book.active.unwrap(), book.tab().unwrap().id);
+    let add = |book: &mut Book, place| {
+        let new = |book: &mut Book| book.insert(agent, Kind::Shell, place, "/tmp".into(), "");
+        let id = book.aside(new).unwrap();
+        book.validate().unwrap();
+        assert_eq!((book.tab().unwrap().id, book.current()), (tab, Some(a)));
+        assert!(book.tab().unwrap().zoom);
+        id
+    };
+    let (beside, apart) = (add(&mut book, Place::Split), add(&mut book, Place::Tab));
+    let pair = |first, second| {
+        let mut tree = Tree::leaf(first);
+        tree.split(first, second, Edge::Right, 0.5).unwrap();
+        tree
+    };
+    let reshape = |book: &mut Book, tab, tree| {
+        book.aside(|book| book.reshape(session, tab, tree))?;
+        book.validate()
+    };
+    // Leaving out a pane of the tab, or naming one twice, changes nothing.
+    for tree in [pair(a, agent), pair(a, a)] {
+        assert!(reshape(&mut book.clone(), Some(tab), tree).is_err());
+    }
+    // The last pane of a tab takes the tab along. The others keep what they had.
+    reshape(&mut book, None, pair(apart, beside)).unwrap();
+    let ids = |book: &Book| -> Vec<_> {
+        let tabs = &book.session().unwrap().tabs;
+        tabs.iter().map(|tab| tab.tree.ids()).collect()
+    };
+    assert_eq!(ids(&book), [vec![a, below, agent], vec![apart, beside]]);
+    assert_eq!(book.current(), Some(a));
+    // The person goes where their pane goes, and the keyboard stays in it.
+    reshape(&mut book, None, pair(agent, a)).unwrap();
+    assert_eq!(
+        ids(&book),
+        [vec![below], vec![apart, beside], vec![agent, a]]
+    );
+    assert_eq!(book.current(), Some(a));
+    let elsewhere = book.open("/".into(), false);
+    reshape(&mut book, None, Tree::leaf(a)).unwrap();
+    assert_eq!(book.current(), Some(elsewhere));
+}
+
+#[test]
+fn what_agents_may_do_is_kept_and_earlier_workspaces_still_open() {
+    let (mut book, a, agent, _) = sample();
+    let mut old = serde_json::to_value(&book).unwrap();
+    old.as_object_mut().unwrap().remove("paused");
+    for pane in old["panes"].as_object_mut().unwrap().values_mut() {
+        let pane = pane.as_object_mut().unwrap();
+        assert!(pane.remove("agents").is_some() && pane.remove("opener").is_some());
+    }
+    assert_eq!(serde_json::from_value::<Book>(old).unwrap(), book);
+    let access = Access::Run;
+    assert!(
+        book.edit(Edit::Agents { id: agent, access }, size())
+            .is_err()
+    );
+    edit(&mut book, Edit::Agents { id: a, access });
+    let access = Access::Hidden;
+    edit(&mut book, Edit::Agents { id: agent, access });
+    edit(&mut book, Edit::Pause { on: true });
+    let saved = serde_json::to_vec(&book).unwrap();
+    assert_eq!(serde_json::from_slice::<Book>(&saved).unwrap(), book);
+}
+
+#[test]
 fn malformed_state_is_refused() {
     let (mut book, _, agent, _) = sample();
     book.sessions[0].tabs[0].focus = Id::new_v4();
@@ -291,6 +407,9 @@ fn long_edit_sequences_conserve_panes_and_cover_every_pixel() {
             .collect();
         assert_eq!(all.len(), book.panes.len());
         if let Some(tab) = book.tab() {
+            let text = tab.tree.sketch(&|id| id.to_string());
+            let read = Tree::from_sketch(&text, &|name| Ok(name.parse()?)).unwrap();
+            assert_eq!(read.ids(), tab.tree.ids(), "{text}");
             for win in [size(), Rect::window(702., 360.), Rect::window(10., 9.)] {
                 let g = tab.geometry(win);
                 let area: f64 = g
