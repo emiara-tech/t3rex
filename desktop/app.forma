@@ -1,14 +1,14 @@
 forma studio
 
 theme
-  studio.base = #121419  scheme=fixed
-  studio.bar = #1b1e25  scheme=fixed
+  studio.base = #191b1f  scheme=fixed
+  studio.bar = #1d1f23  scheme=fixed
   studio.label = #eff3f9  scheme=fixed
-  studio.panel = #292d36  scheme=fixed
-  studio.muted = #b5becf  scheme=fixed
+  studio.panel = #2d3036  scheme=fixed
+  studio.muted = #b7bdc6  scheme=fixed
   studio.text = #e5ebf6  scheme=fixed
-  studio.accent = #96f0d2  scheme=fixed
-  studio.button = #233c38  scheme=fixed
-  studio.status = #b6bfce  scheme=fixed
+  studio.accent = #91e7ce  scheme=fixed
+  studio.button = #253e39  scheme=fixed
+  studio.status = #a9afb9  scheme=fixed
   studio.key = #a4decc  scheme=fixed
   studio.secondary = #c4cddd  scheme=fixed

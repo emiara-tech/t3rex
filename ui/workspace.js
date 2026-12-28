@@ -103,11 +103,19 @@ function t3Projects() {
   projectPicker = dialogs.loading('T3 projects', 'Reading projects and worktrees…')
   send({ op: 'projects' })
 }
-function showProjects({ locations, message }) {
+async function showProjects({ locations, message }) {
   const finish = projectPicker
   projectPicker = undefined
-  if (!finish?.(message || (!locations?.length && 'No T3 projects found. Open a project folder first.')))
+  if (!finish?.(message)) return
+  if (!locations?.length) {
+    const open = await dialogs.confirm(
+      'No T3 projects yet',
+      'Open a folder to start a draft there. You can add it to T3 before sending.',
+      'Open folder…',
+    )
+    if (open) chooseFolder('agent')
     return
+  }
   const open = new Map(book.sessions.map((s) => [s.root, s]))
   if (session) open.set(session.root, session)
   dialogs.choose(
@@ -197,6 +205,9 @@ function agentMessage(tile, m) {
     case 'shell':
       add('shell', 'split', id)
       break
+    case 'projects':
+      t3Projects()
+      break
     case 'draft':
       return send({ op: 'draft', id, text: m.text, base: m.base })
     case 'draftStatus':
@@ -236,7 +247,7 @@ function refreshStatus() {
   let status = tile
     ? [
         tile.kind === 'shell' ? 'Shell' : 'Agent',
-        tile.status,
+        tile.status === 'Running' || tile.status === 'Draft' ? null : tile.status,
         tile.view.draft?.failure
           ? 'Draft not saved'
           : tile.view.draft?.dirty
@@ -266,16 +277,15 @@ function renderHead(t) {
   const name = t.kind === 'shell' && t.title ? t.title : pane.title
   t.name.textContent = name
   t.name.title = pane.folder
-  t.statusEl.textContent = t.status === 'Running' ? '' : t.status
-  t.statusEl.classList.toggle(
-    'busy',
-    ['Working', 'Review', 'Question', 'Queued', 'Preparing', 'Waiting'].includes(t.status),
-  )
+  t.statusEl.textContent = ['Running', 'Draft', 'Idle', 'Done'].includes(t.status) ? '' : t.status
+  t.statusEl.classList.toggle('busy', ['Working', 'Queued', 'Preparing', 'Waiting'].includes(t.status))
+  t.statusEl.classList.toggle('request', !!t.request)
   t.zoom.hidden = currentTab?.tree.type === 'pane'
   const zoomed = selected && currentTab?.zoom
   if (t.zoomed !== zoomed) {
     t.zoom.replaceChildren(icon(zoomed ? 'restore' : 'zoom'))
     t.zoom.title = zoomed ? 'Restore layout' : 'Zoom pane'
+    t.zoom.setAttribute('aria-label', t.zoom.title)
     t.zoomed = zoomed
   }
 }
@@ -300,14 +310,6 @@ function createTile(pane) {
     status: '',
   }
   const actions = el('span', 'actions')
-  const other = button(
-    kind === 'shell' ? 'agent' : 'shell',
-    kind === 'shell' ? 'Split with an agent' : 'Split with a shell',
-    () => opposite(id),
-  )
-  other.classList.add('extra')
-  const split = button('split', 'Split right with a shell', () => add('shell', 'split', id))
-  split.classList.add('extra')
   const zoom = (t.zoom = button('zoom', 'Zoom pane', () => {
     setFocus(id)
     action('zoom')
@@ -315,14 +317,12 @@ function createTile(pane) {
   zoom.classList.add('shrink')
   const more = button('more', 'Pane actions', (e) => paneMenu(t, e))
   actions.append(
-    other,
-    split,
     zoom,
     more,
     button('close', 'Close pane and keep it available to reopen', () => action('close', { id })),
   )
-  head.append(icon(kind), name, statusEl, actions)
-  root.append(head, surface)
+  head.append(icon(kind), name, statusEl)
+  root.append(surface)
   root.onpointerdown = (e) => {
     if (e.button === 0 && !e.target.closest('button')) setFocus(id)
   }
@@ -346,6 +346,13 @@ function createTile(pane) {
   desk.append(root)
   tiles.set(id, t)
   if (kind === 'shell') {
+    const other = button('agent', 'Split with an agent', () => opposite(id))
+    const split = button('split', 'Split right with a shell', () => add('shell', 'split', id))
+    other.classList.add('extra')
+    split.classList.add('extra')
+    actions.prepend(other, split)
+    head.append(actions)
+    root.prepend(head)
     t.view = createTerminal(surface, id, {
       send,
       button,
@@ -362,6 +369,7 @@ function createTile(pane) {
       },
       selected: (has) => {
         other.title = has ? 'Add selection to an agent draft' : 'Split with an agent'
+        other.setAttribute('aria-label', other.title)
         other.classList.toggle('selected-text', has)
       },
       status: (value) => {
@@ -375,7 +383,11 @@ function createTile(pane) {
       paneMenu(t, e)
     }
   } else {
-    t.view = createAgent(surface, pane, (m) => agentMessage(t, m), dialogs, remote)
+    // Share a single row with the conversation controls while keeping the pane's drag handle.
+    head.slot = 'title'
+    actions.slot = 'actions'
+    surface.append(head, actions)
+    t.view = createAgent(surface, pane, (m) => agentMessage(t, m), dialogs, { remote, home, mac })
   }
   return t
 }
@@ -1032,7 +1044,7 @@ $('tabs-end').append(
       coords(e),
     ),
   ),
-  button('history', 'Reopen closed panes', closedPanes),
+  button('back', 'Reopen closed panes', closedPanes),
 )
 function showPrefix() {
   native(

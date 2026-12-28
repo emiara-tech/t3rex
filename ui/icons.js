@@ -1,6 +1,6 @@
 const paths = {
-  shell: 'M4 5h16v14H4z M7 9l3 3-3 3m6 0h4',
-  agent: 'M4 5h16v12H9l-5 3z M8 10h8m-8 3h5',
+  shell: 'M5 4h14q3 0 3 3v10q0 3-3 3H5q-3 0-3-3V7q0-3 3-3zM6 9l3 3-3 3m6 0h5',
+  agent: 'M5 4h14q3 0 3 3v8q0 3-3 3H9l-6 3V7q0-3 2-3zM7 9h10m-10 5h6',
   left: 'm14 6-6 6 6 6',
   right: 'm10 6 6 6-6 6',
   up: 'm6 15 6-6 6 6',

@@ -1,33 +1,46 @@
 <header>
-  <button id="recent" title="Resume a thread in a new tab" aria-label="Thread history">
-    <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg> History
+  <slot name="title"></slot>
+  <button
+    id="recent"
+    title="Resume a thread in a new tab"
+    aria-label="Thread history"
+    aria-controls="history"
+    aria-expanded="false"
+  >
+    <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg>
+    <span>History</span>
   </button>
-  <div id="location"></div>
-  <button id="diff" title="View file changes since the start of this conversation" hidden>
-    Changes
+  <button
+    id="diff"
+    title="View file changes since the start of this conversation"
+    aria-label="Changes"
+    hidden
+  >
+    <svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM9 10h6m-3-3v6m-3 3h6" /></svg>
+    <span>Changes</span>
   </button>
-  <button id="fork" title="Fork this conversation in a new tab" hidden>⑂ Fork</button>
-  <button id="shell" title="Split with a terminal in this checkout">
+  <button id="fork" title="Fork this conversation in a new tab" aria-label="Fork" hidden>
+    <svg viewBox="0 0 24 24">
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="18" cy="5" r="2" />
+      <circle cx="12" cy="19" r="2" />
+      <path d="M6 7v2q0 3 3 3h6q3 0 3-3V7m-6 5v5" />
+    </svg>
+    <span>Fork</span>
+  </button>
+  <button id="shell" title="Split with a terminal in this checkout" aria-label="Split with a shell">
     <svg viewBox="0 0 24 24">
       <rect x="2" y="4" width="20" height="16" rx="3" />
       <path d="m6 9 3 3-3 3m6 0h5" />
     </svg>
-    Shell
+    <span>Shell</span>
   </button>
+  <slot name="actions"></slot>
 </header>
-<div id="timeline">
+<div id="timeline" hidden>
   <main id="scroll">
-    <section id="empty">
-      <div class="glyph">
-        <svg viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8 0h7M15 4v6m-3-3h6" /></svg>
-      </div>
-      <h1 id="heading">Connecting to T3 Code…</h1>
-      <div id="hint"></div>
-      <button id="register" hidden>Add this folder to T3</button>
-      <section id="suggestions"></section>
-    </section>
-    <div id="transcript" hidden>
-      <button id="older">Load earlier messages</button>
+    <div id="transcript">
+      <button id="older" hidden>Load earlier messages</button>
       <div id="rows"></div>
       <div id="activity"></div>
     </div>
@@ -50,6 +63,31 @@
   </nav>
 </aside>
 <footer>
+  <section id="empty">
+    <svg class="glyph" viewBox="26 18 84 80" aria-hidden="true">
+      <path fill="currentColor" d="M34 57l6-5 8-19 17-10h27l14 13v22H78l17 8v7H69L55 57z" />
+      <path fill="#44a890" d="M34 57l6-5 8-19 17-10-14 22 4 12z" />
+      <path fill="var(--bg)" d="M62 34h13v13H62zM94 43h6v6h-6z" />
+      <path fill="#fff" d="M62 34h5v5h-5z" />
+      <path
+        fill="none"
+        stroke="var(--text)"
+        stroke-width="7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="m30 65 15 12-15 12"
+      />
+      <path stroke="#b2a5ff" stroke-width="7" stroke-linecap="round" d="M59 90h25" />
+    </svg>
+    <h1 id="heading">Connecting to T3 Code…</h1>
+    <div id="hint"></div>
+    <div id="setup" hidden>
+      <button id="register">Add folder to T3</button>
+      <button id="projects" title="Open another workspace without moving this draft">
+        Browse projects…
+      </button>
+    </div>
+  </section>
   <div id="notice" hidden></div>
   <div id="delivery" hidden>
     Delivery was interrupted. Check History before resending.
@@ -68,24 +106,45 @@
       placeholder="Ask about this checkout…"
       spellcheck="false"
     ></textarea>
-    <div class="tools">
-      <select id="model" aria-label="Provider and model"></select>
-      <select id="effort" aria-label="Reasoning effort" hidden></select>
-      <button id="options" hidden title="More model options">Options</button>
-      <select id="mode" title="Interaction mode" aria-label="Interaction mode">
-        <option value="default">Chat</option>
-        <option value="plan">Plan</option>
-      </select>
-      <select id="runtime" aria-label="Permissions"></select>
-      <div class="space"></div>
+    <div class="tools" id="tools">
+      <div class="settings">
+        <select id="model" aria-label="Provider and model"></select>
+        <select id="effort" aria-label="Reasoning effort" hidden></select>
+        <button
+          id="options"
+          hidden
+          title="Model options"
+          aria-label="Model options"
+          aria-controls="model-options"
+          aria-expanded="false"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="M3 7h3m4 0h11M3 17h11m4 0h3" />
+            <circle cx="8" cy="7" r="2" />
+            <circle cx="16" cy="17" r="2" />
+          </svg>
+        </button>
+        <select id="mode" title="Interaction mode" aria-label="Interaction mode">
+          <option value="default">Chat</option>
+          <option value="plan">Plan</option>
+        </select>
+        <select id="runtime" aria-label="Permissions"></select>
+      </div>
       <button id="stop" title="Stop active work" hidden>■ Stop</button>
-      <button id="send" aria-label="Send message" title="Send message" disabled>↑</button>
+      <button id="send" aria-label="Send message" title="Send message" disabled>
+        <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+      </button>
     </div>
   </div>
-  <div class="under">
-    <span id="status">Starting…</span><span class="space"></span
+  <div id="composer-info">
+    <span id="location"
+      ><svg viewBox="0 0 24 24"><path d="M3 18V6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2z" /></svg
+      ><span id="path"><bdi id="folder"></bdi></span
+    ></span>
+    <span id="status" role="status">Starting…</span><span class="space"></span
     ><button id="delegate" title="Send the draft to a child in this checkout" hidden>Delegate</button
     ><button id="steer" title="Send the draft to the running turn" hidden>Steer</button
-    ><span id="keys">Shift Enter for a new line</span>
+    ><span id="keys"></span>
   </div>
+  <section id="suggestions" aria-label="Recent conversations"></section>
 </footer>

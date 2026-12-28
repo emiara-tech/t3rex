@@ -26,7 +26,7 @@ function button(label, action) {
   b.onclick = action
   return b
 }
-export function createAgent(host, initial, post, dialogs, remote) {
+export function createAgent(host, initial, post, dialogs, { remote, home, mac }) {
   const root = host.attachShadow({ mode: 'open' })
   const sheet = node('style', highlight + '\n' + style)
   const body = node('div', '', 'conversation')
@@ -35,6 +35,20 @@ export function createAgent(host, initial, post, dialogs, remote) {
   const $ = (id) => root.getElementById(id)
   const edit = $('prompt'),
     scroll = $('scroll')
+  const enter = mac ? 'Return' : 'Enter'
+  $('keys').textContent = 'Shift + ' + enter + ' for a new line'
+  const atHome = initial.folder === home
+  if (atHome) {
+    $('setup').prepend($('projects'))
+    $('register').textContent = 'Add home folder to T3'
+  }
+  function showThread(thread) {
+    $('timeline').hidden = !thread
+    $('empty').hidden = !!thread
+    $('suggestions').hidden = !!thread
+  }
+  showThread(initial.thread)
+  if (initial.thread) $('activity').textContent = 'Loading conversation…'
   let state,
     selection,
     runtime,
@@ -47,8 +61,12 @@ export function createAgent(host, initial, post, dialogs, remote) {
     loadingOlder = false
   let prefs = initial.preferences
   edit.value = initial.draft
-  $('location').textContent = initial.folder.split('/').filter(Boolean).slice(-2).join(' / ')
-  $('location').title = initial.folder
+  function showPath(path) {
+    if ($('location').title === path) return
+    $('folder').textContent = path
+    $('location').title = path
+  }
+  showPath(initial.folder)
   const draft = new DraftBuffer(initial.draft)
   let afterSave,
     sending = false,
@@ -61,7 +79,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
   const currentProvider = () => state?.providers.find((x) => x.id === selection?.instanceId)
   const currentModel = () => currentProvider()?.models.find((x) => x.slug === selection?.model)
   const openThread = (thread) => {
-    $('history').hidden = true
+    history.close()
     post({ kind: 'openThread', thread })
   }
   function notice(text, retry = false, canStart = false) {
@@ -80,6 +98,14 @@ export function createAgent(host, initial, post, dialogs, remote) {
         ),
       )
     el.hidden = false
+  }
+  function composerStatus(issue) {
+    if (!online) return state ? 'Disconnected' : ''
+    if (pending?.kind === 'catalog') return 'Refreshing models…'
+    if (pending?.kind === 'register') return 'Adding folder…'
+    if (sending || submits(pending?.kind)) return 'Sending…'
+    if (state.project && issue) return issue
+    return state.working ? enter + ' queues a message' : ''
   }
   function update() {
     const ready = !!(online && state?.ready && state?.project && !pending && !sending)
@@ -104,7 +130,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
       !!edit.value.trim() &&
       !!(state.thread || (currentProvider()?.ready && currentModel()))
     $('send').disabled = !canSend
-    $('send').textContent = state?.working ? '↗' : '↑'
+    $('send').classList.toggle('queue', !!state?.working)
     $('send').title = state?.working ? 'Queue after the current turn' : 'Send message'
     $('send').setAttribute('aria-label', $('send').title)
     for (const id of ['stop', 'delegate', 'steer']) {
@@ -112,11 +138,10 @@ export function createAgent(host, initial, post, dialogs, remote) {
       $(id).hidden = !visible
       $(id).disabled = !visible || (id === 'stop' ? !ready : !canSend)
     }
-    $('keys').hidden = !!state?.active
     $('recent').disabled = !state
-    if (!state) {
-      for (const id of ['model', 'mode', 'runtime']) $(id).hidden = true
-    }
+    $('tools').hidden = !state?.project && !state?.thread
+    $('setup').hidden = !online || !!state?.project || !!state?.thread || !!state?.unavailable
+    edit.placeholder = $('tools').hidden ? 'Write a draft…' : 'Ask about this checkout…'
     for (const id of ['model', 'mode', 'effort', 'runtime', 'fork', 'options'])
       $(id).disabled = !ready || !!state?.working
     $('diff').disabled = !ready
@@ -126,14 +151,14 @@ export function createAgent(host, initial, post, dialogs, remote) {
     for (const control of $('queue').querySelectorAll('button'))
       control.disabled = !ready || (control.classList.contains('release') && !!issue)
     $('register').disabled = !online || !!pending || !!state?.unavailable
-    $('status').textContent = !online
-      ? 'Disconnected'
-      : pending || sending
-        ? pending?.kind === 'catalog'
-          ? 'Refreshing models…'
-          : 'Sending…'
-        : issue || (state?.status || '') + (state?.working ? '  ·  Return queues a message' : '')
-    $('status').title = $('status').textContent
+    const status = composerStatus(issue)
+    if ($('status').textContent !== status) {
+      $('status').textContent = status
+      $('status').title = status
+    }
+    $('keys').hidden = !!status || !!state?.active || $('tools').hidden
+    $('location').hidden = !!status || !$('setup').hidden
+    $('composer-info').hidden = !status && !$('setup').hidden
   }
   function dispatch(kind, extra = {}) {
     if (pending || sending || !online || (submits(kind) && $('send').disabled)) return
@@ -284,7 +309,13 @@ export function createAgent(host, initial, post, dialogs, remote) {
   }
   function renderOptions() {
     const container = $('model-options')
-    const key = JSON.stringify([selection, currentModel()?.options, currentProvider()?.id, state.thread])
+    const key = JSON.stringify([
+      selection,
+      currentModel()?.options,
+      currentProvider()?.id,
+      state.thread,
+      state.project,
+    ])
     if (optionsKey === key) return
     optionsKey = key
     container.replaceChildren()
@@ -293,7 +324,10 @@ export function createAgent(host, initial, post, dialogs, remote) {
         o.role !== 'reasoning' && (o.type === 'boolean' || (o.type === 'select' && o.options?.length)),
     )
     $('options').hidden = !currentProvider()
-    if ($('options').hidden) container.hidden = true
+    if ($('options').hidden || !state.project) {
+      container.hidden = true
+      $('options').setAttribute('aria-expanded', 'false')
+    }
     for (const descriptor of descriptors) {
       const label = node('label', descriptor.label)
       label.title = descriptor.description || descriptor.label
@@ -359,6 +393,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
   }
   $('options').onclick = () => {
     $('model-options').hidden = !$('model-options').hidden
+    $('options').setAttribute('aria-expanded', String(!$('model-options').hidden))
   }
   function changed(kind) {
     renderModels()
@@ -819,11 +854,17 @@ export function createAgent(host, initial, post, dialogs, remote) {
   onReturn(edit, (e) => {
     if (!e.shiftKey && !e.altKey) {
       e.preventDefault()
-      if (!$('send').disabled) dispatch('send')
+      // Holding Enter on "Add folder" must not also send the draft when focus returns.
+      if (!e.repeat && !$('send').disabled) dispatch('send')
     }
   })
-  for (const kind of ['send', 'register', 'steer', 'delegate', 'fork', 'older'])
+  for (const kind of ['send', 'steer', 'delegate', 'fork', 'older'])
     $(kind).onclick = () => dispatch(kind)
+  $('register').onclick = () => {
+    // Hand focus back before disabling the button. A later response could steal it from another pane.
+    edit.focus()
+    dispatch('register')
+  }
   $('stop').onclick = () => {
     const target = state.active
     dialogs.confirm('Stop this turn?', 'T3 will also stop its delegated work.', 'Stop').then((yes) => {
@@ -831,6 +872,7 @@ export function createAgent(host, initial, post, dialogs, remote) {
     })
   }
   $('shell').onclick = () => post({ kind: 'shell' })
+  $('projects').onclick = () => post({ kind: 'projects' })
   $('diff').onclick = () => dispatch('diff')
   const receive = (m) => {
     if (m.kind === 'diff' || m.kind === 'item') {
@@ -860,7 +902,8 @@ export function createAgent(host, initial, post, dialogs, remote) {
       pending?.inspect?.()
       pending = afterSave = null
       loadingOlder = false
-      if (!state || !state.thread) {
+      if (!state && initial.thread) $('activity').textContent = ''
+      if (!$('empty').hidden) {
         $('heading').textContent = 'T3 Code is offline'
         $('hint').textContent = remote
           ? 'Drafts are saved on ' + remote + '. Reconnect to T3 there to send.'
@@ -916,18 +959,28 @@ export function createAgent(host, initial, post, dialogs, remote) {
     if (m.unavailable && fresh)
       notice('The workspace folder is unavailable. Restore the original checkout, then reconnect.', true)
     $('diff').hidden = !m.changes
-    $('location').textContent = m.path.split('/').filter(Boolean).slice(-2).join(' / ')
-    $('location').title = m.path
-    $('heading').textContent = 'New agent'
-    $('hint').textContent = m.project
-      ? m.providers.some((p) => p.ready)
-        ? 'Working in ' + m.path
-        : 'No provider is ready. Check Providers in T3 Code.'
-      : 'Add ' + m.path + ' as a project to start a conversation here.'
-    $('register').hidden = !!m.project
+    showPath(m.path)
+    if (!m.thread) {
+      const heading = $('heading')
+      const hint = $('hint')
+      if (m.unavailable) {
+        heading.textContent = 'Folder unavailable'
+        hint.textContent = 'Restore the folder and reconnect to send messages.'
+      } else if (!m.project && atHome) {
+        heading.textContent = 'Choose a project'
+        hint.replaceChildren('You’re in your home folder, ', node('bdi', m.path), '.')
+      } else if (!m.project) {
+        heading.textContent = 'Start a conversation'
+        hint.replaceChildren('Add ', node('bdi', m.path), ' to T3 to send messages.')
+      } else {
+        heading.textContent = 'What should we work on?'
+        hint.textContent = m.providers.some((p) => p.ready)
+          ? ''
+          : 'No provider is ready. Check Providers in T3 Code.'
+      }
+    }
     $('fork').hidden = !m.thread
-    $('transcript').hidden = !m.thread
-    $('empty').hidden = !!m.thread
+    showThread(m.thread)
     history.update(m, true)
     renderModels()
     renderOptions()

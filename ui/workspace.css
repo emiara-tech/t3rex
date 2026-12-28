@@ -1,13 +1,15 @@
 :root {
   color-scheme: dark;
-  --bg: #101217;
-  --tile: #16191f;
-  --panel: #1b1e25;
-  --hover: #2c323c;
+  --bg: #191b1f;
+  --bar-height: 36px;
+  --terminal: #121416;
+  --tile: #15171a;
+  --panel: #1d1f23;
+  --hover: #2e3137;
   --line: #ffffff16;
-  --muted: #a0abbd;
-  --label: #eef3f9;
-  --accent: #92ead0;
+  --muted: #a2aab6;
+  --label: #ecedf1;
+  --accent: #91e7ce;
   font:
     13px/1.45 -apple-system,
     BlinkMacSystemFont,
@@ -60,6 +62,11 @@ button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: -2px;
 }
+.primary:focus-visible,
+.danger:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: -4px;
+}
 button:disabled {
   cursor: default;
   opacity: 0.4;
@@ -102,16 +109,15 @@ svg.icon.more {
   gap: 4px;
   height: 36px;
   flex-shrink: 0;
-  background: #16191f;
-  border-top: 1px solid #ffffff0b;
-  border-bottom: 1px solid #090a0e;
+  background: var(--panel);
+  border-top: 1px solid #ffffff0a;
 }
 #tabs-list {
   display: flex;
   min-width: 0;
   gap: 4px;
   align-items: center;
-  max-width: calc(100% - 98px);
+  max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -181,21 +187,24 @@ svg.icon.more {
   flex-shrink: 0;
   align-items: center;
   gap: 7px;
-  min-width: 70px;
+  min-width: 112px;
   max-width: 240px;
-  height: 28px;
-  border-radius: 6px;
+  height: 27px;
+  border-radius: 7px;
   padding: 0 5px 0 10px;
   color: var(--muted);
   font-size: 12px;
   cursor: default;
   border: 1px solid transparent;
 }
+.tab .ellipsis {
+  flex: 1;
+}
 .tab:hover {
   background: #ffffff08;
 }
 .tab[aria-selected='true'] {
-  background: #292e38;
+  background: #32353b;
   color: var(--label);
   border-color: #ffffff0d;
   box-shadow: 0 1px 2px #0002;
@@ -214,7 +223,8 @@ svg.icon.more {
   height: 12px;
 }
 .tab[aria-selected='true'] .icon-btn,
-.tab:hover .icon-btn {
+.tab:hover .icon-btn,
+.tab:focus-within .icon-btn {
   opacity: 1;
 }
 .tab .count {
@@ -245,7 +255,7 @@ svg.icon.more {
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: 5px 6px;
+  margin: 3px 6px 5px;
 }
 .tile {
   position: absolute;
@@ -255,15 +265,17 @@ svg.icon.more {
   min-width: 0;
   min-height: 0;
   border-radius: 8px;
-  border: 1px solid #343945;
+  --head: #1a1c20;
+  border: 1px solid #34373e;
   background: var(--tile);
   contain: layout paint;
 }
 .tile.active {
-  border-color: #61988d;
+  --head: #1c2124;
+  border-color: #609b8d;
 }
 .tile.solo {
-  border-color: #353c46;
+  border-color: #383d43;
 }
 .tile.signal {
   box-shadow: inset 0 0 0 2px #edc281;
@@ -271,20 +283,19 @@ svg.icon.more {
 .tile-head {
   display: flex;
   gap: 7px;
-  height: 31px;
+  height: var(--bar-height);
   flex-shrink: 0;
   align-items: center;
   padding: 0 6px 0 9px;
-  font-size: 12px;
-  background: #1d2129;
+  font-size: 13px;
+  background: var(--head);
   color: var(--muted);
-  border-bottom: 1px solid #ffffff09;
+  border-bottom: 1px solid var(--line);
   cursor: grab;
   touch-action: none;
 }
 .active .tile-head {
-  background: #20262e;
-  color: #e0e6f0;
+  color: var(--label);
 }
 .tile-head > svg {
   color: #99abba;
@@ -303,19 +314,32 @@ svg.icon.more {
 .tile-head .signal-label.busy {
   color: var(--accent);
 }
-.tile-head .actions {
+.tile-head .signal-label.request {
+  color: #ffcf92;
+}
+.tile .actions {
   display: flex;
   align-items: center;
   gap: 1px;
   cursor: default;
 }
-.tile-head .actions .icon-btn {
-  width: 23px;
-  height: 22px;
+.tile .actions .icon-btn {
+  width: 26px;
+  height: 26px;
 }
-.tile-head .actions .icon-btn svg {
+.tile .actions .icon-btn svg {
   width: 14px;
   height: 14px;
+}
+.tile .actions .selected-text {
+  color: var(--accent);
+  background: #91e7ce18;
+}
+.tile-head[slot] {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
 }
 .tile.narrow .extra,
 .tile.narrow .signal-label {
@@ -323,7 +347,7 @@ svg.icon.more {
 }
 .tile.tiny .tile-head {
   padding-left: 4px;
-  gap: 1px;
+  gap: 4px;
 }
 .tile.tiny .actions .shrink {
   display: none;
@@ -334,12 +358,12 @@ svg.icon.more {
   min-height: 0;
   overflow: hidden;
 }
-.shell {
-  background: #12151b;
+.surface.shell {
+  background: var(--terminal);
 }
 .terminal {
   position: absolute;
-  inset: 7px 4px 4px 10px;
+  inset: 9px 5px 5px 12px;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -348,7 +372,7 @@ svg.icon.more {
   height: 100%;
 }
 .xterm .xterm-viewport {
-  background-color: #12151b;
+  background-color: var(--terminal);
   scrollbar-width: thin;
 }
 .term-find,
@@ -360,7 +384,7 @@ svg.icon.more {
   position: absolute;
   right: 8px;
   top: 7px;
-  background: #252b35;
+  background: #26292f;
   border: 1px solid #525e70;
   border-radius: 8px;
   padding: 5px;
@@ -485,11 +509,11 @@ svg.icon.more {
   color: #13372b;
 }
 .secondary {
-  background: #303641;
+  background: #303339;
   color: var(--label);
 }
 .secondary:hover {
-  background: #3b4452;
+  background: #3b3e46;
 }
 .quiet {
   color: var(--muted);
@@ -510,7 +534,7 @@ svg.icon.more {
   bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
-  background: #2b303a;
+  background: #282b30;
   box-shadow: 0 6px 20px #0005;
   border: 1px solid #525b69;
   border-radius: 10px;
@@ -547,7 +571,7 @@ svg.icon.more {
 .panel {
   display: flex;
   flex-direction: column;
-  background: #222630;
+  background: #212429;
   border: 1px solid #ffffff20;
   outline: 0;
   border-radius: 15px;
@@ -599,8 +623,8 @@ svg.icon.more {
   width: calc(100% - 12px);
   margin: 0 6px 6px;
   border-radius: 7px;
-  border: 1px solid #545e6f;
-  background: #171a21;
+  border: 1px solid #4b505a;
+  background: #16181c;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -661,7 +685,7 @@ textarea.form-input {
   color: var(--muted);
 }
 .choice.picked {
-  background: #37434e;
+  background: #30413f;
 }
 .choice.picked svg {
   color: var(--accent);
@@ -700,7 +724,7 @@ kbd {
 .full-output,
 .full-diff {
   overflow: auto;
-  background: #15181e;
+  background: #131518;
   user-select: text;
   -webkit-user-select: text;
   font:
