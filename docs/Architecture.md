@@ -18,6 +18,17 @@
 - [The adapter](../src/bridge.ts) starts on demand. One Node process uses a short-lived CLI-issued session with orchestration read and operate scopes. The WebSocket accepts only a validated local loopback runtime. Credentials stay in the adapter. After disconnects the adapter obtains fresh snapshots. It never resends pending commands. If a connection fails during submission, verify the thread before trying again.
 - The project picker reads the connected T3 directory on request. Without an open agent the adapter issues a read-only grant, takes a snapshot and revokes the grant. The picker receives project titles, paths, worktree labels and counts. Opening the picker never registers a folder or starts a T3 server.
 
+## Agents in the window
+
+[The MCP server](../core/mcp.rs) is the `t3rex` helper in the profile's `bin` directory, started by the agent. It holds no state. Each tool call goes to the running service over [a private socket](../core/control.rs) and gets one answer. The tool list and instructions never depend on the window, because clients cache them. The server speaks the stateless [2026-07-28 protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) and answers the handshake of earlier clients.
+
+- **Identity.** T3 Code gives each server it starts the ID of its conversation, which leads to the agent's pane. In a shell the pane comes from the environment or, for clients that filter it, from the PTY process above the agent. This places cooperating agents. It is not a security boundary, since any process of the same user can reach the socket.
+- **Calls.** [Each call](../core/studio/calls.rs) waits on its own thread and changes the workspace only in short jobs on the service's loop, so a waiting agent never holds up the person. Pausing agents, closing the agent's pane or cancelling the call ends the wait.
+- **Consent.** Each pane records what agents may do in it. By default they can read it and leave a command at its prompt. A shell an agent opens for its own work also lets it run commands. A hidden pane is only known to exist. The service enforces this and refuses to type while a program reads a secret.
+- **Attention.** An agent's change keeps the person's session, tab, focus and zoom. Taking them elsewhere is a separate request, refused while they type.
+- **Answers.** What the person does with a suggestion or question goes to the call that waits for it. Once that call is over it becomes news for the agent's next call, so an answer is never lost to a timeout.
+- **Reading.** The page reads the terminals, since only xterm.js knows what is on screen. [Marks](../src/reading.ts) tell the output of one command from everything before it, through a new width and a cleared screen.
+
 ## SSH transport
 
 [The SSH client](../core/remote.rs) opens one channel using `/usr/bin/ssh` and the fixed command `exec t3rex-core remote-v1`. Only a launch-time host or `user@host` alias can select its destination. Configure ports, identity files or a jump host in trusted OpenSSH configuration. `T3REX_SSH_CONFIG` accepts an absolute alternate config file path. Host key checking is required. The client turns off terminal allocation, password prompts, agent, port and X11 forwarding, and connection sharing.

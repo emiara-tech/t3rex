@@ -35,6 +35,26 @@ Expand an activity row to see its input and output. **View details** requests th
 
 Edit or cancel your queued messages in the pane. **Send now** asks T3 to steer with that queued message and can interrupt active work. **Stop** also stops delegated work. Use **Start** to release a paused message after the turn ends. **Changes** opens the conversation's checkpoint diff. **Fork** opens a new thread with the original history and a fresh composer.
 
+## Share the window with an agent
+
+An agent in T3Rex can see the window and work in it beside you, through an MCP server that comes with the app. Run this once in a T3Rex shell, or choose **Connect agents to this window…** in **Commands**.
+
+```sh
+t3rex connect
+```
+
+It registers the server with Claude Code, Codex and Vibe through their own commands. `t3rex disconnect` undoes that. Any other MCP client can start `t3rex mcp`. New agent panes have the tools, and so do agents you start in a T3Rex shell. Outside T3Rex the tools tell the agent to carry on without them.
+
+- **Say "this".** The agent sees which pane you are in or just came from, what you have selected and the text on screen. Ask "What's wrong with this?" without pasting anything.
+- **Your shells stay yours.** An agent can put a command at your prompt. **Return** runs it. You can edit it first, or clear it with **Ctrl+C**.
+- **Watch and step in.** Servers, tests and builds run in shells the agent opens beside you. A label says who is working there, and you can type there too.
+- **Answer with one key.** An agent can highlight a line, leave a note beside it or ask a question with a few choices. Press **Ctrl+B**, then **I**, to visit a question and its number to answer.
+- **Your attention stays yours.** Agents cannot move your focus while you type. They cannot send a message, answer an approval or type a password.
+
+Press **Ctrl+B**, then **.**, to pause all agents. The pane menu hides a pane from agents or lets them run commands in one of your shells. Agents see only the project they are in. They cannot read an unsent draft, but they can read the other panes there until you hide them, and what they read goes to their provider.
+
+A command an agent runs in a T3Rex shell has your permissions, even if the agent itself works in a sandbox. Its provider's own permission settings decide whether it asks you before using a tool.
+
 ## Try a package
 
 Run the [Desktop workflow](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml) manually to publish Linux and macOS artifacts, or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
@@ -94,6 +114,7 @@ In a terminal, use **Ctrl+Shift+C**, **Ctrl+Shift+V** and **Ctrl+Shift+F** on Li
 | Lift to a tab or join the previous tab | M or G |
 | Previous or next tab | B or N |
 | Next agent request | I |
+| Pause agents or let them back in | . |
 | T3 projects and worktrees | D |
 | Close or reopen pane | X or U |
 | Sessions, command palette or help | W, P or ? |

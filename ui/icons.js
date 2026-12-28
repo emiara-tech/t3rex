@@ -28,6 +28,11 @@ const paths = {
   edit: 'm4 20 5-1 11-11-4-4L5 15zM13 7l4 4',
   keys: 'M2 6h20v12H2zM6 10h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M8 14h8',
   trash: 'M4 6h16M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6',
+  eye: 'M2 12q10-13 20 0-10 13-20 0M12 9.5a2.5 2.5 0 1 0 .01 0',
+  hide: 'M2 12q10-13 20 0-10 13-20 0M12 9.5a2.5 2.5 0 1 0 .01 0M4 20 20 4',
+  pause: 'M9 5v14M15 5v14',
+  play: 'M7 4l12 8-12 8z',
+  link: 'M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
 }
 export function icon(name) {
   const ns = 'http://www.w3.org/2000/svg'

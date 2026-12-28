@@ -71,16 +71,18 @@ pub fn send(mut stream: &UnixStream, message: &impl Serialize) -> Result<()> {
 pub fn bin_dir(home: &Path) -> Result<PathBuf> {
     let dir = home.join("bin");
     store::private_dir(&dir)?;
-    let name = dir.join("agent");
     let binary = env::current_exe()?;
-    if fs::read_link(&name).ok().as_ref() != Some(&binary) {
-        ensure!(
-            !name.exists() || name.is_symlink(),
-            "An unrelated file already exists in the helper directory."
-        );
-        let temp = dir.join(Id::new_v4().to_string());
-        symlink(binary, &temp)?;
-        fs::rename(temp, name)?;
+    for name in ["agent", "t3rex"] {
+        let name = dir.join(name);
+        if fs::read_link(&name).ok().as_ref() != Some(&binary) {
+            ensure!(
+                !name.exists() || name.is_symlink(),
+                "An unrelated file already exists in the helper directory."
+            );
+            let temp = dir.join(Id::new_v4().to_string());
+            symlink(&binary, &temp)?;
+            fs::rename(temp, name)?;
+        }
     }
     Ok(dir)
 }
@@ -121,6 +123,144 @@ pub fn cwd(pid: u32) -> Option<PathBuf> {
         .collect();
     let dir = PathBuf::from(OsStr::from_bytes(&path));
     (dir.is_absolute() && dir.is_dir()).then_some(dir)
+}
+
+/// The parent of a process, and the process group that has the keyboard of its terminal.
+#[cfg(target_os = "linux")]
+fn relations(pid: u32) -> Option<(u32, Option<u32>)> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name can contain spaces and parentheses. Count from its end.
+    let (_, fields) = stat.rsplit_once(')')?;
+    let fields: Vec<_> = fields.split_whitespace().take(6).collect();
+    let number = |i: usize| fields.get(i)?.parse().ok();
+    Some((number(1)?, number(5)))
+}
+
+#[cfg(target_os = "macos")]
+fn relations(pid: u32) -> Option<(u32, Option<u32>)> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let length = size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: proc_pidinfo receives a writable buffer of the exact structure size.
+    // Do not read its contents unless the kernel filled the whole structure.
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            length,
+        )
+    };
+    let info = (got == length).then(|| unsafe { info.assume_init() })?;
+    Some((info.pbi_ppid, Some(info.e_tpgid)))
+}
+
+pub fn parent(pid: u32) -> Option<u32> {
+    Some(relations(pid)?.0)
+}
+
+/// The process group that has the keyboard. A shell takes it back for its prompt.
+pub fn foreground(pid: u32) -> Option<u32> {
+    relations(pid)?.1
+}
+
+#[cfg(target_os = "linux")]
+pub fn arguments(pid: u32) -> Vec<String> {
+    let line = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    String::from_utf8_lossy(&line)
+        .split_terminator('\0')
+        .map(Into::into)
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub fn arguments(pid: u32) -> Vec<String> {
+    let words = ps(pid, "args=").unwrap_or_default();
+    words.split_whitespace().map(Into::into).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn ps(pid: u32, field: &str) -> Option<String> {
+    let mut command = Command::new("ps");
+    command.args(["-ww", "-o", field, "-p", &pid.to_string()]);
+    let output = command.stderr(Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Some projects start a second shell inside the first. It waits for commands like the outer
+/// one unless it was given a script.
+fn waits_for_commands(args: &[String]) -> bool {
+    const SHELLS: [&str; 8] = ["bash", "dash", "elvish", "fish", "ksh", "nu", "sh", "zsh"];
+    let Some((first, mut rest)) = args.split_first() else {
+        return false;
+    };
+    let name = first.rsplit('/').next().unwrap_or(first);
+    if !SHELLS.contains(&name.trim_start_matches('-')) {
+        return false;
+    }
+    while let Some((flag, more)) = rest.split_first() {
+        rest = match flag.as_str() {
+            "--rcfile" | "--init-file" => more.get(1..).unwrap_or_default(),
+            _ if flag.starts_with('-') => more,
+            _ => return false,
+        };
+    }
+    true
+}
+
+/// The program running in a shell, or None while the shell waits at its prompt.
+pub fn program(pid: u32) -> Option<String> {
+    let front = foreground(pid).filter(|&front| front != pid)?;
+    let args = arguments(front);
+    if waits_for_commands(&args) {
+        // A subshell that does part of a command is a copy of the shell it came from.
+        let copy = parent(front).is_some_and(|parent| arguments(parent) == args);
+        return copy.then(|| "a subshell".into());
+    }
+    let mut words = args.into_iter();
+    let first = words.next().unwrap_or_else(|| "a program".into());
+    let name = first.rsplit('/').next().unwrap_or(&first).to_owned();
+    let line = std::iter::once(name).chain(words).collect::<Vec<_>>();
+    let line = line.join(" ");
+    Some(line.chars().filter(|c| !c.is_control()).take(90).collect())
+}
+
+/// The terminal device a shell runs on.
+#[cfg(target_os = "linux")]
+pub fn device(pid: u32) -> Option<PathBuf> {
+    let path = fs::read_link(format!("/proc/{pid}/fd/0")).ok()?;
+    path.starts_with("/dev").then_some(path)
+}
+
+#[cfg(target_os = "macos")]
+pub fn device(pid: u32) -> Option<PathBuf> {
+    let name = ps(pid, "tty=")?;
+    name.starts_with("tty")
+        .then(|| Path::new("/dev").join(name))
+}
+
+/// A program that takes a whole line without showing it is asking for a secret. Line editors
+/// also turn echo off, but they read key by key.
+pub fn secret(device: &Path) -> bool {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let Ok(tty) = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open(device)
+    else {
+        return false;
+    };
+    let mut mode = std::mem::MaybeUninit::<libc::termios>::zeroed();
+    // SAFETY: tcgetattr receives an open descriptor and a writable structure. It is only
+    // read after the call reports success.
+    let flags = unsafe {
+        if libc::tcgetattr(tty.as_raw_fd(), mode.as_mut_ptr()) != 0 {
+            return false;
+        }
+        mode.assume_init().c_lflag
+    };
+    flags & libc::ICANON != 0 && flags & libc::ECHO == 0
 }
 
 // sockaddr_un has just 104 bytes for the path on macOS. The random per-pane
@@ -329,6 +469,9 @@ pub fn serve(id: Id, size: Size) -> Result<()> {
         "OSC7577_TOKEN",
         "T3CODE_DEV_AUTH_TOKEN",
         "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN",
+        // Launched from an agent, the app would pass on that conversation's identity.
+        "T3CODE_THREAD_ID",
+        "T3CODE_MCP_SERVER",
         "T3REX_SSH",
         "T3REX_SSH_CONFIG",
     ] {
@@ -444,4 +587,40 @@ pub fn serve(id: Id, size: Size) -> Result<()> {
         .changed
         .wait_timeout_while(h, Duration::from_secs(3), |h| h.connected.is_some());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nested_shell_is_a_prompt_and_a_script_is_not() {
+        let prompt = |line: &str| {
+            waits_for_commands(
+                &line
+                    .split_whitespace()
+                    .map(Into::into)
+                    .collect::<Vec<String>>(),
+            )
+        };
+        for line in [
+            "zsh",
+            "-bash",
+            "/usr/bin/fish --login",
+            "bash --rcfile /tmp/pixi.sh",
+            "bash --init-file env.sh -i",
+        ] {
+            assert!(prompt(line), "{line}");
+        }
+        for line in [
+            "",
+            "bash build.sh",
+            "/bin/sh -c make",
+            "bash --rcfile env.sh deploy.sh",
+            "node server.js",
+            "ssh host",
+        ] {
+            assert!(!prompt(line), "{line}");
+        }
+    }
 }

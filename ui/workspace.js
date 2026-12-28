@@ -1,3 +1,4 @@
+import { agentView } from './agents.js'
 import { createAgent } from './chat.js'
 import { desktopJson } from '../src/desktop.ts'
 import { createTerminal } from './terminal.js'
@@ -60,6 +61,12 @@ const focus = () => {
   if (!dialogs.active) active()?.view.focus()
 }
 const dialogs = panels(focus)
+const agents = agentView({
+  tiles,
+  paneOf: (id) => book.panes[id],
+  send: (message) => !waiting && send(message),
+  changed: () => refreshActivity(),
+})
 const titleOf = (t) => t.name || book.panes[t.focus]?.title || 'Workspace'
 const allIds = (tree) =>
   tree.type === 'pane' ? [tree.id] : [...allIds(tree.first), ...allIds(tree.second)]
@@ -428,8 +435,10 @@ function renderBook(message) {
     if (t.kind === 'agent') t.view.restore(p, message.sending?.includes(id), reconnected)
     else t.view.setTextSize(fontSize)
     renderHead(t)
+    agents.render(t)
   }
   $('boot').hidden = true
+  $('paused').hidden = !book.paused
   $('blank').hidden = !!currentTab
   $('recover').hidden = !book.closed.length
   $('tabs').hidden = !session
@@ -445,7 +454,7 @@ function renderBook(message) {
     const target = requestFocus
     requestFocus = undefined
     if (!dialogs.active) {
-      if (target.request) target.view.review()
+      if (wants(target)) review(target)
       else focus()
     }
   } else if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
@@ -464,6 +473,7 @@ function place(map) {
     t.root.classList.toggle('tiny', r.w < 240)
     if (t.kind === 'shell') t.view.layout()
     else t.view.resize()
+    agents.settle(t)
   }
   const specs = map?.dividers || {}
   for (const [id, node] of dividers)
@@ -487,15 +497,30 @@ function place(map) {
   }
 }
 
+/** Start a shell in a hidden tab. A terminal has to be laid out once to learn its size. */
+function attach({ id, rect }) {
+  const t = tiles.get(id)
+  if (t?.kind !== 'shell' || !t.root.hidden) return
+  styleRect(t.root, rect)
+  t.root.style.visibility = 'hidden'
+  t.root.hidden = false
+  t.view.layout()
+  t.root.hidden = true
+  t.root.style.visibility = ''
+}
+
 function tabIndex(id) {
   return session.tabs.findIndex((t) => t.id === id)
 }
+/** What a pane waits for: T3's own requests first, then what agents ask in the window. */
+const wants = (t) => t.request || agents.wants(t)?.word
+const review = (t) => (t.request ? t.view.review() : agents.review(t))
 function requests() {
-  return [...tiles.values()].filter((t) => t.request)
+  return [...tiles.values()].filter(wants)
 }
 function showRequest(target) {
-  if (!target.request || !tiles.has(target.id)) return toast('That request is no longer pending.')
-  if (target === active()) return target.view.review()
+  if (!tiles.has(target.id) || !wants(target)) return toast('That request is no longer pending.')
+  if (target === active()) return review(target)
   requestFocus = target
   setFocus(target.id)
 }
@@ -508,8 +533,8 @@ function nextRequest() {
 const badges = new Map()
 function tabActivity(tab) {
   const members = allIds(tab.tree).map((id) => tiles.get(id))
-  const pending = members.find((t) => t?.request)
-  if (pending) return ['request', pending.request]
+  const pending = members.find((t) => t && wants(t))
+  if (pending) return ['request', wants(pending)]
   if (members.some((t) => t?.status === 'Failed')) return ['failed', 'Failed']
   if (members.some((t) => t?.unread)) return ['done', 'New reply']
   if (members.some((t) => t?.working)) return ['working', 'Working']
@@ -882,11 +907,49 @@ function paneItems(t) {
     multi && item('Rotate split', 'split', () => action('rotate'), prefix + 'O'),
     multi && item('Lift pane to new tab', 'lift', () => action('lift'), prefix + 'M'),
     session?.tabs.length > 1 && item('Join previous tab', 'move', () => action('join'), prefix + 'G'),
+    ...accessItems(t),
     item('Close and keep for reopening', 'close', () => action('close', { id }), prefix + 'X', 'Pane'),
     {
       ...item(shell ? 'Terminate shell…' : 'Remove local pane…', 'trash', () => forget(id)),
       danger: true,
     },
+  ]
+}
+/** What agents may do in a pane. */
+function accessItems({ id, kind }) {
+  const { agents: access } = book.panes[id]
+  const change = (access) => () => action('agents', { id, access })
+  return [
+    kind === 'shell' &&
+      (access === 'run'
+        ? item('Keep this shell to yourself', 'agent', change('suggest'), '', 'Agents')
+        : item('Let agents run commands here', 'agent', change('run'), '', 'Agents')),
+    access === 'hidden'
+      ? item('Show to agents', 'eye', change('suggest'), '', 'Agents')
+      : item('Hide from agents', 'hide', change('hidden'), '', 'Agents'),
+  ]
+}
+const pauseAgents = () => action('pause', { on: !book.paused })
+function agentItems() {
+  const source = currentTab?.focus
+  return [
+    item(
+      book.paused ? 'Let agents back in' : 'Pause agents',
+      book.paused ? 'play' : 'pause',
+      pauseAgents,
+      'Ctrl B  .',
+      'Agents',
+      book.paused ? '' : 'They leave this window alone until you let them back in',
+    ),
+    source &&
+      item(
+        'Connect agents to this window…',
+        'link',
+        () => send({ op: 'connect', source }),
+        '',
+        'Agents',
+        'Lets Claude Code, Codex and Vibe look here and work beside you',
+      ),
   ]
 }
 function paneMenu(t, e) {
@@ -932,12 +995,12 @@ function palette() {
     item('Switch sessions…', 'project', sessions, 'Ctrl B  W'),
     ...requests().map((t) =>
       item(
-        t.request + ' · ' + book.panes[t.id].title,
-        'agent',
+        wants(t) + ' · ' + book.panes[t.id].title,
+        t.kind,
         () => showRequest(t),
         '',
         'Agent requests',
-        label(book.panes[t.id].folder),
+        (!t.request && agents.wants(t).about) || label(book.panes[t.id].folder),
       ),
     ),
     item('Keyboard shortcuts', 'keys', guide, 'Ctrl B  ?'),
@@ -947,6 +1010,7 @@ function palette() {
           item('Shell in home folder', 'shell', openHome),
           book.closed.length && item('Restore a closed pane', 'history', closedPanes),
         ]),
+    ...agentItems(),
     ...textControls(),
     ...book.sessions.map((s) =>
       item(
@@ -986,6 +1050,7 @@ function guide() {
     item('Switch session', 'folder', sessions, 'Ctrl B  W'),
     item('T3 projects and worktrees', 'project', t3Projects, 'Ctrl B  D'),
     item('Next agent request', 'agent', nextRequest, 'Ctrl B  I'),
+    ...agentItems(),
     ...textControls(),
     ...['left', 'down', 'up', 'right'].map((edge, i) =>
       item(
@@ -1025,6 +1090,7 @@ $('t3-projects').onclick = t3Projects
 $('home-shell').onclick = openHome
 $('recover').onclick = closedPanes
 $('requests').onclick = nextRequest
+$('paused').onclick = pauseAgents
 $('tabs-end').append(
   button('plus', 'Add tab', (e) => dialogs.choose('New tab', tabItems(), coords(e))),
   button('down', 'Switch tabs', (e) =>
@@ -1108,6 +1174,7 @@ function handlePrefix(e, k) {
       w: sessions,
       d: t3Projects,
       i: nextRequest,
+      '.': pauseAgents,
       '-': () => add('shell', e.shiftKey ? 'split' : 'below'),
       _: () => add('shell', 'split'),
       '|': () => add('shell', 'split'),
@@ -1204,6 +1271,12 @@ function receive(event) {
     case 'fatal':
       fatalMessage = event.message
       break
+    case 'agents':
+      return agents.show(event)
+    case 'look':
+      return agents.look(event)
+    case 'attach':
+      return attach(event)
     case 'saveFailed':
     case 'saved':
       return tiles.get(event.id)?.view.saved(event)

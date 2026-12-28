@@ -169,6 +169,30 @@
         replay()?.querySelector('.xterm-rows')?.textContent.includes('renderer=alive'),
       )
       report('web-input')
+      const shell = replay()
+      const label = () => shell.querySelector('.by').textContent
+      const note = (kind) => shell.querySelector('.note' + kind)
+      await until(
+        'command from an agent at the prompt',
+        () =>
+          label().endsWith('suggests a command') &&
+          note('.hint')?.textContent.startsWith('Return runs this command') &&
+          !note(':not(.hint)'),
+      )
+      report('suggested')
+      await until('question from an agent', () => note(':not(.hint)') && !note('.hint') && !label())
+      const marked = [...shell.querySelectorAll('.xterm-decoration-container > *')]
+      const card = note(':not(.hint)')
+      const [text, question] = [marked[0], card].map((el) => el?.getBoundingClientRect())
+      if (marked.length !== 1 || question.left < text.right || question.top > text.bottom)
+        throw Error('A question must be beside the text it is about')
+      if (card.contains(document.activeElement)) throw Error('A question took the keyboard')
+      report('asked')
+      await until(
+        'answered question',
+        () => !note('') && !marked[0].isConnected && shell.contains(document.activeElement),
+      )
+      report('answered')
       return
     }
     await until('rendered terminal', () =>
