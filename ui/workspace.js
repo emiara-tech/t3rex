@@ -25,6 +25,7 @@ let book,
 let toastTimer,
   dragging,
   requestFocus,
+  focusFrame,
   pasteTarget,
   tabDrag,
   tabKey = '',
@@ -457,7 +458,7 @@ function renderBook(message) {
       if (wants(target)) review(target)
       else focus()
     }
-  } else if (message.focus && !dialogs.active && !dragging) requestAnimationFrame(focus)
+  } else if (message.focus && !dialogs.active && !dragging) focusFrame = requestAnimationFrame(focus)
 }
 
 function place(map) {
@@ -514,7 +515,12 @@ function tabIndex(id) {
 }
 /** What a pane waits for: T3's own requests first, then what agents ask in the window. */
 const wants = (t) => t.request || agents.wants(t)?.word
-const review = (t) => (t.request ? t.view.review() : agents.review(t))
+function review(t) {
+  // A late frame from an earlier change would take the keyboard back to the composer.
+  cancelAnimationFrame(focusFrame)
+  if (t.request) t.view.review()
+  else agents.review(t)
+}
 function requests() {
   return [...tiles.values()].filter(wants)
 }

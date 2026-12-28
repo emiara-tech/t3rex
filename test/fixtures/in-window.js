@@ -585,6 +585,10 @@
           () => agent().querySelectorAll('#review fieldset').length === 2,
         )
         const questioning = agent()
+        // A busy machine draws late. That must not move the keyboard after a jump to a question.
+        const { requestAnimationFrame: draw, cancelAnimationFrame: cancel } = window
+        window.requestAnimationFrame = (then) => -setTimeout(() => draw(then), 400)
+        window.cancelAnimationFrame = (id) => (id < 0 ? clearTimeout(-id) : cancel(id))
         prefix('b')
         await until(
           'question in a background tab',
@@ -603,6 +607,9 @@
             questioning.activeElement === find('#review') &&
             document.getElementById('requests').hidden,
         )
+        await wait(600)
+        Object.assign(window, { requestAnimationFrame: draw, cancelAnimationFrame: cancel })
+        if (questioning.activeElement !== find('#review')) throw Error('A late frame took the keyboard')
         if (find('#review input:checked')) throw Error('Navigating selected an answer')
         find('#review button').click()
         if (find('#notice').hidden || !find('#notice').textContent.includes('required questions'))
