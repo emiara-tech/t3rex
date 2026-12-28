@@ -183,6 +183,21 @@
     if (!find('#model').value.includes('acpRegistry_rexfixture')) throw Error('Unexpected provider')
     if (!find('#prompt').value.includes('+piped-context')) throw Error('Missing Git patch')
     await until('provider controls', () => !find('#effort').hidden)
+    if (!find('#setup').hidden || !find('#timeline').hidden || !find('#send').offsetWidth)
+      throw Error('Registered draft must show the composer without project setup or a transcript')
+    const titleBar = point(tile('agent').querySelector('.tile-head'))
+    const historyButton = point(find('#recent'))
+    if (historyButton.top < titleBar.top || historyButton.top >= titleBar.top + titleBar.height)
+      throw Error('Thread history is outside the pane title bar')
+    find('#prompt').dispatchEvent(
+      new KeyboardEvent(mac ? 'keydown' : 'keypress', {
+        key: 'Enter',
+        charCode: 13,
+        repeat: true,
+        cancelable: true,
+      }),
+    )
+    if (find('#send').disabled) throw Error('A held key submitted the draft')
     const change = (control, value) => {
       control.value = value
       control.dispatchEvent(new Event('change', { bubbles: true }))
@@ -247,6 +262,8 @@
     report('ready')
     if (mac) find('#send').click()
     await until('first content', () => find('article.answer strong')?.textContent === 'Both clients')
+    if (!find('#empty').hidden || !find('#suggestions').hidden || !find('#scroll').clientHeight)
+      throw Error('The conversation must replace the draft introduction and recent threads')
     await until('long update', () => find('article.answer')?.textContent.includes('Update 16'))
     const log = find('#scroll')
     await until(
@@ -638,6 +655,11 @@
     )
     if (find('#prompt').value) throw Error('Fork inherited an unsent draft')
     find('#recent').click()
+    if (agent().activeElement !== find('#find')) throw Error('History did not focus search')
+    find('#prompt').focus()
+    if (!find('#history').hidden || find('#recent').getAttribute('aria-expanded') !== 'false')
+      throw Error('History stayed open after moving focus to the composer')
+    find('#recent').click()
     await until('first history page', () => find('#history-count').textContent.startsWith('1–40'))
     find('#next-page').click()
     await until('second history page', () => find('#history-count').textContent.startsWith('41–80'))
@@ -665,6 +687,11 @@
       () => agent() === root && find('#prompt').value === 'Saved, unsent ✓',
     )
     report('history')
+    const previousHeight = pane.style.height
+    pane.style.height = '145px'
+    if (!find('#scroll').clientHeight || !find('footer').clientHeight)
+      throw Error('The minimum split height hid the transcript or composer')
+    pane.style.height = previousHeight
     report('done')
   } catch (error) {
     const reply = find('article.answer')

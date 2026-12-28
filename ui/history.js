@@ -1,4 +1,5 @@
 import { composing, onReturn } from './keyboard.js'
+import { icon } from './icons.js'
 
 // Queries only read the adapter's T3 directory. A keystroke must not interrupt
 // a pending submission or replace a newer search with an older response.
@@ -29,10 +30,13 @@ export function threadHistory(root, post, openThread) {
       star.className = 'pinned'
       star.setAttribute('aria-label', 'Pinned')
       button.prepend(star)
-    }
-    button.title = [title.textContent, thread.model, new Date(thread.updated).toLocaleString()].join(
-      ' · ',
-    )
+    } else button.prepend(icon('agent'))
+    button.title = [
+      'Open in a new tab',
+      title.textContent,
+      thread.model,
+      new Date(thread.updated).toLocaleString(),
+    ].join(' · ')
     button.onclick = () => openThread(thread.id)
     return button
   }
@@ -92,25 +96,29 @@ export function threadHistory(root, post, openThread) {
   }
   $('previous-page').onclick = () => change(page - 1)
   $('next-page').onclick = () => change(page + 1)
+  function close() {
+    panel.hidden = true
+    $('recent').setAttribute('aria-expanded', 'false')
+  }
   $('recent').onclick = () => {
     if (!state) return
-    panel.hidden = !panel.hidden
-    if (!panel.hidden) {
-      field.value = ''
-      search()
-      field.focus()
-    }
+    if (!panel.hidden) return close()
+    panel.hidden = false
+    $('recent').setAttribute('aria-expanded', 'true')
+    field.value = ''
+    search()
+    field.focus()
   }
   field.oninput = () => search(0, true)
   onReturn(field, (e) => {
     e.preventDefault()
     matches.querySelector('button')?.click()
   })
-  root.addEventListener('keydown', (e) => {
+  panel.addEventListener('keydown', (e) => {
     if (composing(e) || panel.hidden) return
     if (e.key === 'Escape') {
       e.preventDefault()
-      panel.hidden = true
+      close()
       $('prompt').focus()
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       const buttons = [...matches.querySelectorAll('button')]
@@ -120,10 +128,13 @@ export function threadHistory(root, post, openThread) {
       else buttons[next]?.focus()
     }
   })
-  root.addEventListener('mousedown', (e) => {
-    if (!e.target.closest('#history,#recent')) panel.hidden = true
-  })
+  function dismissOutside(e) {
+    if (!panel.hidden && !e.target.closest('#history,#recent')) close()
+  }
+  root.addEventListener('mousedown', dismissOutside)
+  root.addEventListener('focusin', dismissOutside)
   return {
+    close,
     update(next, live) {
       const key = JSON.stringify([next.thread, next.path, next.history, next.historyTotal, live])
       state = next
@@ -132,7 +143,7 @@ export function threadHistory(root, post, openThread) {
       listKey = key
       const recent = state.history.filter((t) => t.id !== state.thread).slice(0, 4)
       const label = document.createElement('div')
-      label.textContent = 'Resume in a tab'
+      label.textContent = 'Resume in a new tab'
       label.className = 'label'
       $('suggestions').replaceChildren(...(recent.length ? [label, ...recent.map(row)] : []))
       search(page)

@@ -12,7 +12,7 @@ function node(tag, name, text) {
 }
 
 const theme = {
-  background: '#12151b',
+  background: getComputedStyle(document.documentElement).getPropertyValue('--terminal').trim(),
   foreground: '#dce4ef',
   cursor: '#9aebcf',
   cursorAccent: '#122120',
