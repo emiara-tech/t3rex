@@ -43,6 +43,10 @@ type AgentEvent = Partial<Omit<Frame, 'rows' | 'providers'>> & {
 export type Event = {
   op: string
   ticket?: string
+  report?: {
+    state: string
+    providers?: { id: string; status: string }[]
+  }
   url?: string | null
   remote?: string
   platform?: string

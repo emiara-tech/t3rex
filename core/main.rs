@@ -2,6 +2,7 @@ mod control;
 mod mcp;
 mod media;
 mod remote;
+mod setup;
 mod studio;
 use anyhow::{Context, Result, bail};
 use std::{env, path::Path};
@@ -42,6 +43,7 @@ fn run() -> Result<()> {
         Some("remote-v1") => remote::serve(),
         Some("agent") => store::agent(args),
         Some("mcp") => mcp::serve(),
+        Some("doctor") => setup::doctor(args),
         Some("connect") => mcp::connect(true),
         Some("disconnect") => mcp::connect(false),
         Some("-h" | "--help" | "help") => {

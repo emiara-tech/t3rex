@@ -1,8 +1,25 @@
 #!/bin/sh
 set -eu
-usage='Usage: t3rex-experimental [--ssh host] [folder]'
+usage='Usage: t3rex-experimental [--ssh host] [folder] | --check'
+root=$(dirname "$(readlink -f -- "$0")")
 case ${1:-} in
   --help|-h) echo "$usage"; exit 0 ;;
+  --check)
+    if [ "$#" -ne 1 ]; then echo "$usage" >&2; exit 2; fi
+    for binary in app bin/t3rex-core bin/node; do
+      if [ ! -x "$root/$binary" ]; then
+        echo "Missing $binary. Extract the complete T3Rex package." >&2
+        exit 1
+      fi
+      libs=$(LC_ALL=C ldd "$root/$binary" 2>&1) || { echo "$libs" >&2; exit 1; }
+      if echo "$libs" | grep -F 'not found' >&2; then
+        echo 'Install the native T3Rex package or compatible GTK 4.14+, WebKitGTK 6 and glibc libraries.' >&2
+        exit 1
+      fi
+    done
+    "$root/bin/node" --check "$root/bin/bridge.cjs"
+    echo 'Desktop libraries and bundled Node are available.'
+    exit 0 ;;
   --ssh)
     if [ -z "${2:-}" ]; then echo "$usage" >&2; exit 2; fi
     export T3REX_SSH="$2"
@@ -23,5 +40,4 @@ if [ "$#" -eq 1 ]; then
   fi
   export T3REX_OPEN
 fi
-root=$(dirname "$(readlink -f -- "$0")")
 exec "$root/app"

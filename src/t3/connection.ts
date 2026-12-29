@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
@@ -16,14 +16,34 @@ export interface LocalOptions {
   readOnly?: boolean
 }
 
+export function usableCli(path: string) {
+  if (!isAbsolute(path)) return false
+  try {
+    accessSync(path, constants.X_OK)
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+// The app can be launched from a desktop menu with a much shorter PATH than
+// the user's shell. Never search the project or treat a directory as a CLI.
+export function findCli(home: string, user: string, path: string) {
+  return [
+    join(home, 'bin/t3'),
+    join(user, '.local/bin/t3'),
+    join(user, '.t3/bin/t3'),
+    ...path
+      .split(delimiter)
+      .filter(isAbsolute)
+      .map((dir) => join(dir, 't3')),
+  ].find(usableCli)
+}
+
 export function localOptions(): LocalOptions {
   const home = resolve(process.env.T3CODE_HOME || join(homedir(), '.t3'))
   const cli =
-    process.env.T3REX_CLI ||
-    [join(home, 'bin', 't3'), join(homedir(), '.local/bin/t3'), join(homedir(), '.t3/bin/t3')].find(
-      existsSync,
-    ) ||
-    't3'
+    process.env.T3REX_CLI || findCli(home, homedir(), process.env.PATH ?? '') || join(home, 'bin/t3')
   return { home, cli }
 }
 
@@ -35,6 +55,12 @@ export function cliEnvironment(home: string) {
   delete env.T3CODE_HOST
   delete env.VITE_DEV_SERVER_URL
   return { ...env, T3CODE_HOME: home }
+}
+
+export class CliMissing extends Error {
+  constructor() {
+    super('T3 command missing. Open Commands → Set up T3Rex.')
+  }
 }
 
 export class ServerMissing extends Error {
@@ -70,7 +96,9 @@ export function parseRuntime(data: string): LocalServer {
     throw new Error('Expected a local T3 Code runtime on a loopback address.')
   }
   if (url.hostname === 'localhost') url.hostname = '127.0.0.1'
-  return { origin: url.origin, version: serverVersion || '2', pid }
+  const version =
+    typeof serverVersion === 'string' && /^[\w.+-]{1,80}$/.test(serverVersion) ? serverVersion : ''
+  return { origin: url.origin, version, pid }
 }
 
 export async function runtime(options: LocalOptions): Promise<LocalServer> {
@@ -90,6 +118,7 @@ export async function runtime(options: LocalOptions): Promise<LocalServer> {
 // An explicit action when starting without T3 Desktop. A headless server can keep
 // work running after the last pane closes. T3's ownership lock guards concurrent starts.
 export async function startServer(options: LocalOptions, cwd: string) {
+  if (!usableCli(options.cli)) throw new CliMissing()
   try {
     return await runtime(options)
   } catch (error) {
@@ -98,7 +127,12 @@ export async function startServer(options: LocalOptions, cwd: string) {
   const child = spawn(
     options.cli,
     ['serve', '--base-dir', options.home, '--host', '127.0.0.1', '--no-browser', cwd],
-    { cwd, env: cliEnvironment(options.home), detached: true, stdio: 'ignore' },
+    {
+      cwd,
+      env: { ...cliEnvironment(options.home), T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: 'false' },
+      detached: true,
+      stdio: 'ignore',
+    },
   )
   let failed = false
   child.once('error', () => {
@@ -148,8 +182,7 @@ async function issue(options: LocalOptions): Promise<Session> {
       throw Error()
     return session
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      throw new Error('Install the t3 command from T3 Code, or set T3REX_CLI.')
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new CliMissing()
     // The response may contain a bearer token. Never include it in diagnostics.
     throw new Error('T3 could not issue a temporary session. Check t3 auth session issue --help.')
   }
@@ -240,6 +273,8 @@ export class Connection implements Rpc {
   }
 
   static async connect(options: LocalOptions): Promise<Connection> {
+    // A missing runtime only warrants a Start button when we can launch it.
+    if (!usableCli(options.cli)) throw new CliMissing()
     const server = await runtime(options)
     const session = await issue(options)
     let conn: Connection | undefined

@@ -60,11 +60,14 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
     modelKey = '',
     optionsKey = '',
     loadingOlder = false
-  let prefs = initial.preferences
+  let prefs = initial.preferences,
+    acceptedCheckout
   edit.value = initial.draft
+  const shortPath = (path) =>
+    path === home ? '~' : home && path.startsWith(home + '/') ? '~' + path.slice(home.length) : path
   function showPath(path) {
     if ($('location').title === path) return
-    $('folder').textContent = path
+    $('folder').textContent = shortPath(path)
     $('location').title = path
   }
   showPath(initial.folder)
@@ -110,6 +113,13 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
   }
   function update() {
     const ready = !!(online && state?.ready && state?.project && !pending && !sending)
+    const different =
+      state?.project && !state.thread && !state.unavailable && state.path !== initial.folder
+    const review = different && state.path !== acceptedCheckout
+    $('use-checkout').hidden = !review
+    $('use-checkout').disabled = !ready
+    if (different)
+      $('heading').textContent = review ? 'Check the agent’s working folder' : 'What should we work on?'
     const issue = !state
       ? ''
       : state.unavailable
@@ -126,6 +136,7 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
     const canSend =
       ready &&
       !issue &&
+      !review &&
       !draft.failure &&
       $('delivery').hidden &&
       !!edit.value.trim() &&
@@ -142,6 +153,7 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
     $('recent').disabled = !state
     $('tools').hidden = !state?.project && !state?.thread
     $('setup').hidden = !online || !!state?.project || !!state?.thread || !!state?.unavailable
+    $('setup-guide').hidden = online && !!currentProvider()?.ready && !!currentModel()
     edit.placeholder = $('tools').hidden ? 'Write a draft…' : 'Ask about this checkout…'
     for (const id of ['model', 'mode', 'effort', 'runtime', 'fork', 'options'])
       $(id).disabled = !ready || !!state?.working
@@ -152,7 +164,7 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
     for (const control of $('queue').querySelectorAll('button'))
       control.disabled = !ready || (control.classList.contains('release') && !!issue)
     $('register').disabled = !online || !!pending || !!state?.unavailable
-    const status = composerStatus(issue)
+    const status = composerStatus(review ? 'Review the agent checkout above' : issue)
     if ($('status').textContent !== status) {
       $('status').textContent = status
       $('status').title = status
@@ -855,6 +867,11 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
     edit.focus()
     dispatch('register')
   }
+  $('use-checkout').onclick = () => {
+    acceptedCheckout = state.path
+    update()
+    edit.focus()
+  }
   $('stop').onclick = () => {
     const target = state.active
     dialogs.confirm('Stop this turn?', 'T3 will also stop its delegated work.', 'Stop').then((yes) => {
@@ -863,6 +880,7 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
   }
   $('shell').onclick = () => post({ kind: 'shell' })
   $('projects').onclick = () => post({ kind: 'projects' })
+  $('setup-guide').onclick = () => post({ kind: 'setup' })
   $('diff').onclick = () => dispatch('diff')
   const receive = (m) => {
     if (m.kind === 'diff' || m.kind === 'item') {
@@ -935,6 +953,7 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
     if (fresh) following = true
     if (!online) $('notice').hidden = true
     online = true
+    if (state?.path !== m.path || state?.project !== m.project) acceptedCheckout = undefined
     state = m
     if (fresh || m.thread || !selection?.instanceId) {
       selection = m.selection
@@ -961,7 +980,15 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
         hint.replaceChildren('You’re in your home folder, ', node('bdi', m.path), '.')
       } else if (!m.project) {
         heading.textContent = 'Start a conversation'
-        hint.replaceChildren('Add ', node('bdi', m.path), ' to T3 to send messages.')
+        hint.replaceChildren('Add ', node('bdi', shortPath(m.path)), ' to T3 to send messages.')
+      } else if (m.path !== initial.folder) {
+        hint.replaceChildren(
+          'You opened ',
+          node('bdi', shortPath(initial.folder)),
+          '. T3 will run the agent in ',
+          node('bdi', shortPath(m.path)),
+          '.',
+        )
       } else {
         heading.textContent = 'What should we work on?'
         hint.textContent = m.providers.some((p) => p.ready)
@@ -986,6 +1013,19 @@ export function createAgent(host, initial, post, dialogs, { remote, home, mac })
   return {
     id,
     receive,
+    selectModel(choice) {
+      if (state?.thread || pending || sending) return
+      selection = choice
+      runtime = 'approval-required'
+      interaction = 'default'
+      prefs = { selection, runtime, interaction }
+      post({ kind: 'preferences', value: prefs })
+      if (state) {
+        renderModels()
+        renderOptions()
+        update()
+      }
+    },
     focus() {
       if (!selectedRange()) edit.focus({ preventScroll: true })
     },

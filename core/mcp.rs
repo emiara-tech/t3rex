@@ -49,7 +49,7 @@ fn tools() -> Value {
                     "additionalProperties": false
                 },
                 "annotations": {
-                    "title": title, "readOnlyHint": name == "look",
+                    "title": title, "readOnlyHint": matches!(name, "look" | "doctor"),
                     "destructiveHint": risky, "openWorldHint": risky
                 }
             })
@@ -207,6 +207,18 @@ fn tools() -> Value {
                 "note": text("What to say or ask, in a sentence or two."),
                 "choices": list("2 to 6 short answers to choose from.")
             }),
+            false,
+        ),
+        tool(
+            "doctor",
+            "Check T3Rex setup",
+            "Check the tools, T3 connection, project registration and provider readiness for your \
+             current pane. Uses temporary read access if a local server is running. Does not start \
+             anything, change settings or return credentials. Use when helping someone get started \
+             or when a conversation cannot connect. Leave installation, sign-in, sharing and project \
+             registration to the person in Commands → Set up T3Rex.",
+            &[],
+            json!({}),
             false,
         )
     ])
@@ -570,7 +582,8 @@ pub fn connect(on: bool) -> Result<()> {
 pub fn help(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().display();
     format!(
-        "{name} connect      Let Claude Code, Codex and Vibe see and use this window\n\
+        "{name} doctor       Check tools, server and providers (add --json for scripts)\n\
+         {name} connect      Let Claude Code, Codex and Vibe see and use this window\n\
          {name} disconnect   Undo that\n\
          {name} mcp          Serve MCP on standard input and output, for any other agent\n\
          agent --help       Hand text to an agent from this shell"

@@ -131,7 +131,12 @@ impl Page {
     }
 
     fn focus(&self) -> &str {
-        let session = &self.book["sessions"][0];
+        let session = self.book["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|session| session["id"] == self.book["active"])
+            .unwrap();
         let tab = session["tabs"].as_array().unwrap();
         let tab = tab.iter().find(|tab| tab["id"] == session["active"]);
         tab.unwrap()["focus"].as_str().unwrap()
@@ -493,7 +498,9 @@ fn the_protocol_works_with_and_without_a_handshake_and_a_window() -> Result<()> 
         .collect();
     assert_eq!(
         names,
-        ["look", "run", "suggest", "type", "open", "arrange", "point"]
+        [
+            "look", "run", "suggest", "type", "open", "arrange", "point", "doctor"
+        ]
     );
     assert_eq!(list["cacheScope"], "public");
     has(&agent.refused("look", json!({})), &["T3Rex isn't open"]);
@@ -532,6 +539,29 @@ fn the_protocol_works_with_and_without_a_handshake_and_a_window() -> Result<()> 
     let mut mcp = command(root.path());
     let mut child = mcp.arg("mcp").stdin(Stdio::null()).spawn()?;
     assert!(child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn setup_starts_in_a_private_shell_and_doctor_respects_window_access() -> Result<()> {
+    let window = Window::open(None)?;
+    let shell = window.panes("shell")[0].clone();
+    let mut agent = window.agent(&[("T3REX_PANE", &shell)])?;
+    has(
+        &agent.call("doctor", json!({}))?,
+        &["Shell found", "Set up T3Rex"],
+    );
+    has(
+        &agent.refused("doctor", json!({"folder":"/"})),
+        &["no arguments"],
+    );
+    window.send(json!({"op":"privateShell", "ticket":uuid::Uuid::new_v4()}));
+    window.until("setup shell", |page| page.focus() != shell)?;
+    let private = window.page().focus().to_owned();
+    assert_eq!(window.page().book["panes"][&private]["agents"], "hidden");
+    let mut local = window.agent(&[("T3REX_PANE", &private)])?;
+    has(&local.refused("doctor", json!({})), &["private"]);
+    assert!(!agent.call("look", json!({}))?.contains(&short(&private)));
     Ok(())
 }
 
@@ -914,6 +944,10 @@ fn the_person_decides_about_keys_notes_and_pauses() -> Result<()> {
     window.until("no note", |page| page.agents["notes"] == json!([]))?;
     has(
         &agent.refused("look", json!({})),
+        &["The person paused agents"],
+    );
+    has(
+        &agent.refused("doctor", json!({})),
         &["The person paused agents"],
     );
     window.send(json!({"op":"edit","edit":{"action":"pause","on":false}}));

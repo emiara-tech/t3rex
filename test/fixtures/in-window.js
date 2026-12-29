@@ -181,11 +181,16 @@
       )
       report('suggested')
       await until('question from an agent', () => note(':not(.hint)') && !note('.hint') && !label())
-      const marked = [...shell.querySelectorAll('.xterm-decoration-container > *')]
       const card = note(':not(.hint)')
-      const [text, question] = [marked[0], card].map((el) => el?.getBoundingClientRect())
-      if (marked.length !== 1 || question.left < text.right || question.top > text.bottom)
-        throw Error('A question must be beside the text it is about')
+      // xterm paints the decoration on a separate frame from the note.
+      await until('a question beside its highlighted text', () => {
+        const marks = shell.querySelectorAll('.xterm-decoration-container > *')
+        if (marks.length !== 1) return false
+        const text = marks[0].getBoundingClientRect()
+        const question = card.getBoundingClientRect()
+        return text.width > 0 && question.left >= text.right && question.top <= text.bottom
+      })
+      const marked = [...shell.querySelectorAll('.xterm-decoration-container > *')]
       if (card.contains(document.activeElement)) throw Error('A question took the keyboard')
       report('asked')
       await until(

@@ -4,6 +4,7 @@ import { desktopJson } from '../src/desktop.ts'
 import { createTerminal } from './terminal.js'
 import { el, icon, button } from './icons.js'
 import { panels } from './panels.js'
+import { onboarding } from './setup.js'
 import { composing } from './keyboard.js'
 import { commitCharacter, editShortcut, installEditing } from './editing.js'
 
@@ -62,6 +63,34 @@ const focus = () => {
   if (!dialogs.active) active()?.view.focus()
 }
 const dialogs = panels(focus)
+const setup = onboarding({
+  dialogs,
+  uid,
+  native,
+  send,
+  focus,
+  toast,
+  label,
+  context: () => ({
+    session,
+    home,
+    remote,
+    book,
+    tiles,
+    active: currentTab?.focus,
+    activate(id) {
+      if (currentTab?.focus === id) return focus()
+      requestFocus = tiles.get(id)
+      setFocus(id)
+    },
+  }),
+  pick() {
+    openingKind = 'setup'
+    native('open')
+  },
+})
+const getStarted = () => setup.open({ source: active()?.kind === 'agent' ? active().id : undefined })
+const newProject = () => setup.open({ project: true })
 const agents = agentView({
   tiles,
   paneOf: (id) => book.panes[id],
@@ -114,14 +143,18 @@ function t3Projects() {
 async function showProjects({ locations, message }) {
   const finish = projectPicker
   projectPicker = undefined
-  if (!finish?.(message)) return
+  if (!finish?.()) return
+  if (message) {
+    if (await dialogs.confirm('Cannot load T3 projects', message, 'Set up T3Rex')) getStarted()
+    return
+  }
   if (!locations?.length) {
     const open = await dialogs.confirm(
       'No T3 projects yet',
-      'Open a folder to start a draft there. You can add it to T3 before sending.',
-      'Open folder…',
+      'Use setup to create or choose a project folder and prepare your first draft.',
+      'Set up T3Rex',
     )
-    if (open) chooseFolder('agent')
+    if (open) getStarted()
     return
   }
   const open = new Map(book.sessions.map((s) => [s.root, s]))
@@ -216,6 +249,9 @@ function agentMessage(tile, m) {
     case 'projects':
       t3Projects()
       break
+    case 'setup':
+      setup.open({ source: id })
+      break
     case 'draft':
       return send({ op: 'draft', id, text: m.text, base: m.base })
     case 'draftStatus':
@@ -247,7 +283,10 @@ function styleRect(node, r) {
 }
 function refreshStatus() {
   const tile = active()
-  const name = session?.name || (remote ? 'SSH · ' + remote : 'Workspace')
+  const title = session?.name || (remote ? 'SSH · ' + remote : 'Workspace')
+  // Leave the toolbar actions reachable when a long session name is open.
+  const length = Math.max(6, Math.min(32, Math.floor((innerWidth - 378) / 9)))
+  const name = [...title].length > length ? [...title].slice(0, length - 1).join('') + '…' : title
   if (name !== lastName) {
     native('session:' + name)
     lastName = name
@@ -416,9 +455,10 @@ function renderBook(message) {
   $('remote').hidden = !remote
   $('remote').textContent = remote ? 'SSH ' + remote : ''
   $('remote').title = remote ? 'Shells, T3 and saved drafts live on ' + remote : ''
-  $('choose-project').textContent = remote ? 'Open remote folder…' : 'Open folder…'
+  $('choose-project').querySelector('span').textContent = remote ? 'Open remote folder…' : 'Open folder…'
   session = book.sessions.find((s) => s.id === book.active)
   currentTab = session?.tabs.find((t) => t.id === session.active)
+  setup.sync()
   const mounted = new Set()
   for (const s of book.sessions)
     for (const tab of s.tabs) for (const id of allIds(tab.tree)) mounted.add(id)
@@ -792,6 +832,7 @@ async function rename(project, tab = currentTab) {
 }
 function sessions() {
   dialogs.choose('Sessions', [
+    item('New project…', 'plus', newProject),
     item('Open project folder…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O'),
     item('T3 projects and worktrees…', 'project', t3Projects, 'Ctrl B  D'),
     item('New session in this folder', 'plus', openShellInProject),
@@ -997,8 +1038,25 @@ function textControls() {
 function palette() {
   dialogs.choose('Commands', [
     item('Open a project…', 'folder', openFolder, mac ? '⌘O' : 'Ctrl Shift O', 'Workspace'),
+    item('New project…', 'plus', newProject),
+    item(
+      'Set up T3Rex…',
+      'link',
+      getStarted,
+      '',
+      '',
+      'Check dependencies, connect providers and start a project',
+    ),
     item('T3 projects and worktrees…', 'project', t3Projects, 'Ctrl B  D'),
     item('Switch sessions…', 'project', sessions, 'Ctrl B  W'),
+    item(
+      'Work together',
+      'agent',
+      setup.together,
+      '',
+      '',
+      'Hand off text, share the window and pause agents',
+    ),
     ...requests().map((t) =>
       item(
         wants(t) + ' · ' + book.panes[t.id].title,
@@ -1091,9 +1149,16 @@ let commandHandlers = {
   sessions,
   keys: guide,
 }
+$('get-started').onclick = getStarted
+$('get-started').append(icon('forward'))
+$('new-project').onclick = newProject
+$('new-project').prepend(icon('plus'))
 $('choose-project').onclick = openFolder
+$('choose-project').prepend(icon('folder'))
 $('t3-projects').onclick = t3Projects
+$('t3-projects').prepend(icon('project'))
 $('home-shell').onclick = openHome
+$('home-shell').prepend(icon('shell'))
 $('recover').onclick = closedPanes
 $('requests').onclick = nextRequest
 $('paused').onclick = pauseAgents
@@ -1268,6 +1333,9 @@ function receive(event) {
   switch (event.op) {
     case 'book':
       return renderBook(event)
+    case 'setup':
+    case 'project':
+      return setup.receive(event)
     case 'projects':
       return showProjects(event)
     case 'geometry':
@@ -1345,7 +1413,10 @@ window.__native = (channel, value) => {
       .filter(Boolean)
     if (pending.length) return Promise.all(pending)
   }
-  if (channel === 'folder' && value) send({ op: 'open', folder: value, kind: openingKind })
+  if (channel === 'folder' && value) {
+    if (openingKind === 'setup') setup.picked(value)
+    else send({ op: 'open', folder: value, kind: openingKind })
+  }
   if (channel === 'paste' && pasteTarget && value.startsWith(pasteTarget.ticket + ':')) {
     const { tile, generation, ticket } = pasteTarget
     pasteTarget = null
@@ -1392,6 +1463,9 @@ window.__packet = (channel, value) => {
 window.addEventListener('error', (e) => {
   toast(e.message || 'A workspace error occurred.')
 })
-new ResizeObserver(bounds).observe(desk)
+new ResizeObserver(() => {
+  bounds()
+  if (book) refreshStatus()
+}).observe(desk)
 native('ready')
 bounds()

@@ -32,9 +32,11 @@ const script = (
 ).outputFiles[0].text
   .replace(/<\/script/gi, '<\\/script')
   .replaceAll('\r\n', '\n')
-const css = [await read('node_modules/@xterm/xterm/css/xterm.css'), await read('ui/workspace.css')].join(
-  '\n',
-)
+const css = [
+  await read('node_modules/@xterm/xterm/css/xterm.css'),
+  await read('ui/workspace.css'),
+  await read('ui/setup.css'),
+].join('\n')
 const hash = createHash('sha256').update(script).digest('base64')
 const page = (await read('ui/workspace.html'))
   .replace('__HASH__', hash)

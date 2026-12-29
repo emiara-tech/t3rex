@@ -8,6 +8,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -79,7 +80,7 @@ test('new linked worktrees, nested repositories, tracked folders and replaced pa
   symlinkSync(main, link)
   const alias = bindFolder(link)
   assert.equal(alias?.canonical, main)
-  rmSync(link)
+  unlinkSync(link)
   symlinkSync(docs, link)
   assert.throws(() => checkFolder(alias, link), /checkout changed/)
 })
