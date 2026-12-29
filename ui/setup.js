@@ -85,7 +85,7 @@ export function onboarding({ dialogs, uid, native, send, context, pick, focus, t
   }
 
   function show() {
-    const view = dialogs.show('Set up T3Rex', 'setup-panel')
+    const view = dialogs.show('Set up T3Rex', 'setup-panel setup-wizard')
     panel = view.panel
     const head = panel.querySelector('.panel-head')
     if (flow.remote) head.querySelector('h2').append(el('span', 'host-name', ' · SSH ' + flow.remote))
@@ -94,6 +94,7 @@ export function onboarding({ dialogs, uid, native, send, context, pick, focus, t
     warning.setAttribute('role', 'alert')
     footer = el('div', 'setup-footer')
     panel.append(body, warning, footer)
+    renderSteps()
     view.promise.then(() => {
       if (panel !== view.panel) return
       clearTimeout(timer)
@@ -174,12 +175,8 @@ export function onboarding({ dialogs, uid, native, send, context, pick, focus, t
     render()
   }
 
-  function render() {
+  function renderSteps() {
     const { page, source } = flow
-    body.replaceChildren()
-    body.scrollTop = 0
-    warning.textContent = ''
-    footer.replaceChildren()
     const steps = el('ol', 'setup-steps')
     steps.ariaLabel = 'Setup progress'
     const names = source ? ['Tools', 'Provider'] : ['Tools', 'Provider', 'Project']
@@ -194,6 +191,15 @@ export function onboarding({ dialogs, uid, native, send, context, pick, focus, t
     }
     panel.querySelector('.setup-steps')?.remove()
     body.before(steps)
+  }
+
+  function render() {
+    const { page } = flow
+    body.replaceChildren()
+    body.scrollTop = 0
+    warning.textContent = ''
+    footer.replaceChildren()
+    renderSteps()
     if (page === 0) tools()
     if (page === 1) providers()
     if (page === 2) project()

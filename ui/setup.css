@@ -96,6 +96,12 @@
   padding: 0;
   --gutter: clamp(15px, 4.5vw, 26px);
 }
+.setup-wizard {
+  height: min(550px, 100%);
+}
+.setup-wizard .setup-body {
+  flex: 1;
+}
 .setup-panel .panel-head {
   flex: none;
   padding: 14px calc(var(--gutter) - 5px) 8px var(--gutter);
@@ -172,7 +178,6 @@
   margin: 12px 0 0;
 }
 .setup-progress {
-  padding-block: 20px;
   margin: 0;
 }
 .setup-actions,

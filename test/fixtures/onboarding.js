@@ -23,7 +23,11 @@
   try {
     await wait('welcome', () => get('get-started')?.offsetWidth && !get('boot')?.offsetWidth)
     get('get-started').click()
+    const wizard = document.querySelector('.setup-panel')
+    const loadingHeight = wizard.offsetHeight
     await wait('missing T3', () => get('setup-recheck'))
+    if (!wizard.isConnected || wizard.offsetHeight !== loadingHeight)
+      throw Error('Setup dialog moved while checking tools')
     observe('missing')
     get('setup-skip').click()
     fill('setup-name', '../invalid')
