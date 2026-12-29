@@ -65,6 +65,10 @@ expect '"width":'
 # Exact toolbar across the top, below the GTK client-side decorations.
 xdotool mousemove --window "$window" 65 75 click 1
 expect '"channel":"command","value":"sessions"'
+xdotool mousemove --window "$window" 915 75 click 1
+expect '"channel":"command","value":"shell"'
+xdotool mousemove --window "$window" 990 75 click 1
+expect '"channel":"command","value":"agent"'
 xdotool type --delay 40 'T3Rex'
 expect '"input":"T3Rex"'
 xdotool key --delay 50 ctrl+shift+u 0 3 b b space

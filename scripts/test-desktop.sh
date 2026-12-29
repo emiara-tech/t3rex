@@ -12,6 +12,9 @@ fi
 if [[ $(uname) == Darwin ]]; then
   exec pnpm exec node --test "$suite"
 fi
+if [[ ${1:-} != package ]]; then
+  test/host/linux.sh dist/T3RexExperimental
+fi
 unset WAYLAND_DISPLAY
 export GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 T3REX_TEST_XVFB=1
 export GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1

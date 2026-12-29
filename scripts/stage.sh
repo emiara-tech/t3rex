@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 platform=$(uname)
-target=$(cargo metadata --no-deps --format-version 1 | node -p "JSON.parse(require('fs').readFileSync(0)).target_directory")
+target=$(scripts/cargo-target.sh)
 profile=debug
 if [[ "${PROFILE:-}" == release ]]; then
   profile=release

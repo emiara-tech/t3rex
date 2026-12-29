@@ -26,7 +26,7 @@ export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 # toolchain is not used by either desktop build.
 if [[ ${EXACT_CLI_CACHED:-false} != true || ! -x "$bin/exact" || ! -f "$bin/exact.rev" || $(cat "$bin/exact.rev") != "$EXACT_REV" ]]; then
   (cd "$src" && cargo build --locked -p exact-cli --bin exact)
-  target=$(cd "$src" && cargo metadata --no-deps --format-version 1 | node -p "JSON.parse(require('fs').readFileSync(0)).target_directory")
+  target=$(scripts/cargo-target.sh "$src")
   # A hostless session can still be executing the previous copy.
   next=$(mktemp "$bin/.exact.XXXXXXXX")
   trap 'rm -f "$next"' EXIT

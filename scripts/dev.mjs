@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { existsSync, watch } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
@@ -63,11 +64,47 @@ async function stopApp() {
   app = undefined
   if (previous && previous.exitCode === null && !previous.signalCode) {
     const exited = once(previous, 'exit')
-    previous.kill()
-    const kill = setTimeout(() => previous.kill('SIGKILL'), 2000)
+    // The Linux --dev host saves and exits on EOF, as in Exact's dev runner.
+    if (mac) previous.kill()
+    else previous.stdin.end()
+    const kill = setTimeout(() => previous.kill('SIGKILL'), mac ? 2000 : 30000)
     await exited
     clearTimeout(kill)
   }
+}
+
+function launch(started) {
+  const child = spawn(executable, mac ? [] : ['--dev'], {
+    env: { ...process.env, T3REX_HOME: profile },
+    stdio: ['pipe', mac ? 'inherit' : 'pipe', 'inherit'],
+  })
+  app = child
+  let ready = false
+  let timeout
+  function launched() {
+    if (app !== child || ready) return
+    ready = true
+    clearTimeout(timeout)
+    console.log(`Launched in ${Math.round(performance.now() - started)} ms. Watching for changes.`)
+  }
+  if (mac) child.once('spawn', launched)
+  else {
+    // Exact emits this line after GTK paints the first frame.
+    const lines = createInterface({ input: child.stdout })
+    lines.on('line', (line) => {
+      if (line === 'ready') launched()
+      else console.log(line)
+    })
+    timeout = setTimeout(() => child.kill('SIGKILL'), 15000)
+  }
+  child.on('error', (error) => console.error(error))
+  child.once('close', (code) => {
+    clearTimeout(timeout)
+    if (app !== child) return
+    app = undefined
+    if (ready && code === 0) close(0)
+    else console.error('The app stopped unexpectedly. Save an edit to retry.')
+  })
 }
 
 async function rebuild() {
@@ -87,19 +124,7 @@ async function rebuild() {
     if (closing || pending) return
     await stopApp()
     if (closing) return
-    const child = spawn(executable, mac ? [] : ['--dev'], {
-      env: { ...process.env, T3REX_HOME: profile },
-      stdio: ['pipe', 'inherit', 'inherit'],
-    })
-    app = child
-    child.on('exit', (code) => {
-      if (app === child) close(code ?? 1)
-    })
-    child.on('error', (error) => {
-      console.error(error)
-      close(1)
-    })
-    console.log(`Launched in ${Math.round(performance.now() - started)} ms. Watching for changes.`)
+    launch(started)
   } catch (error) {
     console.error(error.stderr || error.stdout || error.message)
     console.error('Build failed. Save an edit to retry.')

@@ -11,7 +11,7 @@ test "The workspace updates the project, status and keyboard hint independently"
   expect name "sessions" == "Project B"
   expect text "status" == "Ready"
 
-test "The toolbar can reach the workspace":
+test "Toolbar taps complete with a stubbed native reply":
   answer call "studio-view.invoke" with null
   tap "sessions"
   tap "open"

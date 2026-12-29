@@ -33,7 +33,17 @@ case $(uname) in
   *) app="$2/T3RexExperimental/app" ;;
 esac
 mkdir -p "$(dirname "$app")"
-printf '%s\\n' '#!/bin/sh' 'echo "started $$ $T3REX_HOME"' 'exec cat >/dev/null' > "$app.new"
+cat > "$app.new" <<'APP'
+#!/bin/sh
+if [ "$1" = --dev ]; then
+  if grep -qs refuse ui/workspace.css; then exit 1; fi
+  echo ready
+fi
+echo "started $$ $T3REX_HOME" >&2
+if [ "$1" != --dev ]; then exec cat >/dev/null; fi
+cat >/dev/null
+echo "saved $$" >&2
+APP
 chmod +x "$app.new"
 mv "$app.new" "$app"
 `,
@@ -63,6 +73,7 @@ mv "$app.new" "$app"
 
   const started = /^started (\d+) (.+)$/gm
   await wait(started, 1)
+  const first = [...output.matchAll(started)][0][1]
   await put('ui/workspace.css', 'body {}')
   await wait(started, 2)
   const [, pid, profile] = [...output.matchAll(started)][1]
@@ -74,4 +85,12 @@ mv "$app.new" "$app"
   await put('desktop/app.contract', 'fixed')
   await wait(started, 3)
   assert.equal(output.match(/Building Exact/g)?.length, 3)
+  if (process.platform === 'linux') {
+    assert.ok(output.includes('saved ' + first), output)
+    await put('ui/workspace.css', 'refuse')
+    await wait(/Save an edit/g, 2)
+    assert.equal(output.match(/Launched in/g)?.length, 3)
+    await put('ui/workspace.css', 'fixed')
+    await wait(started, 4)
+  }
 })

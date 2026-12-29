@@ -44,7 +44,7 @@ The server script downloads and checks a pinned upstream release in `.research`.
 - The trial increases, decreases and resets text size. It checks the visible terminal row count and the composer font without replacing the draft. It types through GTK's Unicode and dead-key input methods. Return must commit the character without submitting the draft or executing a shell command. Paste, undo and redo must stay in the focused editor, including after switching tabs.
 - The Linux trial kills the test window's WebKit renderer and checks for the saved draft, previous reply, scrollback and a live shell variable after the page reloads.
 - After that recovery an agent shares the window. It reads the shell, suggests a command that a real Return runs, points at the output and gets its answer by keyboard. The question must sit beside its text and leave the keyboard alone.
-- For an isolated Linux host check, run `test/host/linux.sh dist/T3RexExperimental`. This starts Xvfb and replaces the page and helper in a temporary copy to test the native toolbar, focus, input, resize and pipe independently.
+- The Linux desktop suite first runs `test/host/linux.sh dist/T3RexExperimental`. This starts Xvfb and replaces the page and helper in a temporary copy. The observer checks which commands the Sessions, Shell and Agent buttons send, plus focus, input, resize and the pipe. Run it separately after changing the toolbar.
 
 A passing fixture does not establish account-specific provider behavior. See [recorded runs](Progress.md).
 

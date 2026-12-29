@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 
 // Compare with the branch point, including staged, unstaged and new files.
@@ -6,18 +6,25 @@ import { appendFileSync } from 'node:fs'
 export function reviewScope(base: string, cwd = process.cwd()) {
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
   const start = git('merge-base', 'HEAD', '--', base).trim()
+  const untracked = git('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean)
   const files = [
     ...git('diff', '--no-renames', '--name-only', '-z', start, '--').split('\0'),
-    ...git('ls-files', '--others', '--exclude-standard', '-z').split('\0'),
+    ...untracked,
   ].filter(Boolean)
   const touches = (...paths: string[]) =>
     paths.some((item) =>
       files.some((file) => (item.endsWith('/') ? file.startsWith(item) : file === item)),
     )
-  const tooling = touches('upstream/versions.env', 'rust-toolchain.toml', 'scripts/check.ts')
+  const tooling = touches(
+    'upstream/versions.env',
+    'rust-toolchain.toml',
+    'scripts/check.ts',
+    'scripts/cargo-target.sh',
+  )
   return {
     start,
     files,
+    untracked,
     exact:
       tooling ||
       touches(
@@ -70,6 +77,19 @@ export function reviewScope(base: string, cwd = process.cwd()) {
   }
 }
 
+export function checkWhitespace(scope: ReturnType<typeof reviewScope>, cwd = process.cwd()) {
+  const diff = (...args: string[]) => {
+    const result = spawnSync('git', ['diff', '--check', ...args], { cwd, encoding: 'utf8' })
+    if (result.error) throw result.error
+    // --no-index returns 1 for a clean difference, 3 for a whitespace error.
+    if (result.status === 0 || (args[0] === '--no-index' && result.status === 1 && !result.stderr))
+      return
+    throw Error(result.stdout || result.stderr || 'git diff --check failed')
+  }
+  diff(scope.start, '--')
+  for (const file of scope.untracked) diff('--no-index', '--', '/dev/null', file)
+}
+
 async function run(command: string, ...args: string[]) {
   const child = spawn(command, args, { stdio: 'inherit' })
   const status = await new Promise<number | null>((resolve, reject) => {
@@ -102,7 +122,7 @@ async function main() {
   }
   if (scope) {
     console.log(`Reviewing ${scope.files.length} changed paths since ${scope.start.slice(0, 12)}`)
-    jobs['Diff whitespace'] = () => run('git', 'diff', '--check', scope.start, '--')
+    jobs['Diff whitespace'] = async () => checkWhitespace(scope)
     if (scope.exact) jobs['Exact · Linux and macOS (hostless)'] = () => run('pnpm', 'run', 'check:exact')
     if (scope.backend) jobs['Backend integration'] = () => run('pnpm', 'run', 'test:backend')
   }

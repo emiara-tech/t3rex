@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { reviewScope } from '../scripts/check.ts'
+import { checkWhitespace, reviewScope } from '../scripts/check.ts'
 
 test('review covers the branch and local edits, including both sides of a rename', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'review scope '))
@@ -35,8 +35,13 @@ test('review covers the branch and local edits, including both sides of a rename
   assert.deepEqual(ui.files, ['test/fixtures/onboarding.js', 'ui/page.js'])
   assert.ok(ui.native && !ui.exact && !ui.backend)
 
-  file('desktop/new test.contract')
-  assert.equal(reviewScope('main', cwd).exact, true)
+  file('desktop/new test.contract', 'new  \n')
+  const added = reviewScope('main', cwd)
+  assert.equal(added.exact, true)
+  assert.throws(() => checkWhitespace(added, cwd), /new test\.contract:1/)
+  file('desktop/new test.contract', 'clean\n')
+  checkWhitespace(added, cwd)
+  assert.deepEqual(git('diff', '--cached', '--name-only').toString(), '')
   rmSync(join(cwd, 'desktop/new test.contract'))
   git('mv', 'desktop/app.contract', 'archived')
   file('core/main.rs', 'unstaged')

@@ -32,10 +32,8 @@ export async function previousCheck(api, repo, heads, key) {
   }
 }
 
-if (import.meta.main) {
-  const env = process.env
-  const output = (...cmd) => execFileSync(cmd[0], cmd.slice(1), { encoding: 'utf8' }).trim()
-  const key = createHash('sha256')
+export function checkKey(env, output) {
+  return createHash('sha256')
     .update(
       JSON.stringify([
         output('git', 'rev-parse', 'HEAD^{tree}'),
@@ -57,6 +55,12 @@ if (import.meta.main) {
       ]),
     )
     .digest('hex')
+}
+
+if (import.meta.main) {
+  const env = process.env
+  const output = (...cmd) => execFileSync(cmd[0], cmd.slice(1), { encoding: 'utf8' }).trim()
+  const key = checkKey(env, output)
   let prior
   if (env.GITHUB_EVENT_NAME !== 'pull_request' && env.FORCE !== 'true') {
     const api = async (path) => {
