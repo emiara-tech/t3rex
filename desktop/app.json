@@ -10,6 +10,7 @@
   "packages": ["local/studio"],
   "app": { "name": "T3Rex Experimental", "id": "tech.emiara.t3rex.exact" },
   "host": {
+    "linux": {},
     "macos": {
       "minimumOS": "14.0",
       "window": { "width": 1240, "height": 800, "minWidth": 680, "minHeight": 460 }

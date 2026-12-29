@@ -39,6 +39,9 @@ if (import.meta.main) {
     .update(
       JSON.stringify([
         output('git', 'rev-parse', 'HEAD^{tree}'),
+        // The same tree can need different suites against different bases.
+        env.REVIEW_EXACT === 'true',
+        env.REVIEW_BACKEND === 'true',
         env.RUNNER_OS,
         env.RUNNER_ARCH,
         env.ImageOS,

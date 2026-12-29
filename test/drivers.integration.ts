@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { isolated, until } from './fixtures/connect.ts'
-import { studio } from './fixtures/studio.ts'
+import { studio, tools } from './fixtures/studio.ts'
 import { decodeFrame, type Decoded } from '../src/t3/frames.ts'
 
 test(
@@ -12,10 +12,6 @@ test(
   async (t) => {
     const { t3, cwd, options, instanceId, close, witness } = await isolated(true)
     const home = dirname(cwd)
-    const tools = resolve(
-      'dist',
-      process.platform === 'darwin' ? 'T3RexExperimental.app/Contents/Helpers' : 'T3RexExperimental/bin',
-    )
     const service = studio(join(tools, 't3rex-core'), {
       HOME: home,
       PATH: process.env.PATH,

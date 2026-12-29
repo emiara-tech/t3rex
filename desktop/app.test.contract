@@ -1,0 +1,26 @@
+test "The workspace updates the project, status and keyboard hint independently":
+  expect name "sessions" == "Workspace"
+  expect text "status" == "Opening workspace…"
+  emit "workspace" session with "Project A"
+  emit "workspace" status with "Ready"
+  emit "workspace" mode with "Prefix active"
+  expect name "sessions" == "Project A"
+  expect text "status" == "Ready"
+  expect name "keys" == "Prefix active"
+  emit "workspace" session with "Project B"
+  expect name "sessions" == "Project B"
+  expect text "status" == "Ready"
+
+test "The toolbar can reach the workspace":
+  answer call "studio-view.invoke" with null
+  tap "sessions"
+  tap "open"
+  tap "shell"
+  tap "agent"
+  tap "split"
+  tap "palette"
+  tap "keys"
+  tap "history"
+  tap "zoom"
+  expect no failures
+  expect tree has "workspace"

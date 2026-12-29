@@ -1,17 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { join, dirname, resolve } from 'node:path'
+import { join, dirname } from 'node:path'
 import { copyFile, mkdir, readFile, readdir, rename, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { stopShell } from './fixtures/shell.ts'
 import { isolated, until } from './fixtures/connect.ts'
-import { studio } from './fixtures/studio.ts'
-
-const tools = resolve(
-  'dist',
-  process.platform === 'darwin' ? 'T3RexExperimental.app/Contents/Helpers' : 'T3RexExperimental/bin',
-)
+import { studio, tools, adapter } from './fixtures/studio.ts'
 
 test(
   'the workspace recovers processes and pending deliveries without replay',
@@ -66,8 +61,7 @@ test(
     await copyFile(join(tools, 't3rex-core'), exe)
     // Withhold one acknowledgement, after a real T3 dispatch. The crash happens
     // in the copied adapter and is never enabled by a production flag.
-    const scripts = process.platform === 'darwin' ? join(tools, '../Resources/Studio') : tools
-    await copyFile(join(scripts, 'bridge.cjs'), join(bin, 'adapter.cjs'))
+    await copyFile(adapter, join(bin, 'adapter.cjs'))
     await writeFile(
       join(bin, 'bridge.cjs'),
       [

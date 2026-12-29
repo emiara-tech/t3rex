@@ -84,6 +84,25 @@ For manual installation, keep these platform requirements in mind.
 - **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental`. Keep the directory together. This needs compatible glibc, GTK 4.14+, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.
 - **Apple silicon** · For a local build, run `shasum -a 256 -c SHA256SUMS` in `dist/packages` and open the unzipped application. The experimental app is ad hoc signed. Downloaded archives lack Developer ID signing and notarization, so Gatekeeper can block them. Build locally to try it.
 
+## Development
+
+Start with one observable change and a test that would catch a regression. Install the pinned dependencies with `pnpm install --frozen-lockfile`. The [test guide](docs/Trial.md) lists focused commands and the prerequisites for native trials.
+
+| When | Command | What runs |
+| --- | --- | --- |
+| Editing the app | `pnpm dev` | After [native setup](#build-from-source), launch the assembled app and relaunch on successful edits. |
+| Editing the toolbar or status bar | `pnpm check:exact` | Format check, platform checks, Contract tests and hostless verification. The first run builds the pinned CLI if needed. |
+| Checking shared behavior | `pnpm check` | Run the web and Rust suites in parallel without a desktop SDK. |
+| Testing agents or the service | `pnpm test:backend` | Build fresh helpers and run the isolated server, driver and recovery suites without a window. |
+| Testing the native window | `pnpm test:native` | Build and exercise the desktop with private fixtures after native setup. |
+| Preparing for review | `pnpm review` | Run shared checks, check the diff and add Exact or backend tests according to the files changed. |
+
+`pnpm dev` uses [Exact's development compiler](https://exact.expo.dev/docs/reference/cli/set-up-and-develop#dev) for the host. Edits under `ui/`, `src/`, `vendor/` or `core/` reuse that host. Build errors leave the previous window open. Closing the window or pressing Ctrl+C stops the watcher. The development app uses `dist/dev` and a separate workspace in `.tmp/dev-profile` per checkout. Shells can outlive the window. Agent connections still use your configured T3 server.
+
+`pnpm check` and `pnpm review` reuse matching local results for 24 hours across linked worktrees. Run `pnpm verify web` for TypeScript, Node tests and the offline bundle, or `pnpm verify rust` for formatting, Clippy and Rust tests. Use `pnpm verify --force` to rerun both suites. Run `pnpm assets` when you need fresh output in this checkout.
+
+`pnpm review` compares the working tree, including new files, with the common ancestor of HEAD and `origin/main`. Pass another base with `pnpm review <ref>`. The summary lists checks and their durations. Pull requests run the same selection against the proposed merge. Review the diff while checks run, record any relevant native evidence and resolve findings on the latest revision before merging. Packaging stays in the manual Desktop workflow.
+
 ## Build from source
 
 Use Git, Rust via rustup (the checkout pins the toolchain), Node 24 LTS or 26, pnpm, and rsync. Keep the project-local `.research` directory while building. Exact's native builds use its source tree. The first build compiles several hundred crates.

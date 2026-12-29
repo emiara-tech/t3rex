@@ -39,7 +39,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # PRs need only the merge and its parents. A push can span many commits.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "26"
@@ -47,9 +48,26 @@ jobs:
       - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
         with:
           cache: true
+      - name: Select checks for this change
+        if: github.event_name != 'workflow_dispatch'
+        id: scope
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=HEAD^1
+          if [[ -n "$BEFORE" ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          git diff --check "$base" --
+          source upstream/versions.env
+          echo "revision=$EXACT_REV" >> "$GITHUB_OUTPUT"
+          node scripts/check.ts plan "$base" >> "$GITHUB_OUTPUT"
       - name: Look up matching shared checks
         id: checks
         env:
+          REVIEW_EXACT: ${{ steps.scope.outputs.exact }}
+          REVIEW_BACKEND: ${{ steps.scope.outputs.backend }}
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
         run: node scripts/ci-checks.mjs
@@ -63,6 +81,26 @@ jobs:
             ~/.cargo/git/db
             target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.event_name == 'workflow_dispatch' && 'full' || 'checks' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'upstream/versions.env') }}
+      - name: Reuse the hostless Exact compiler
+        id: compiler
+        if: steps.scope.outputs.exact == 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            .research/bin/exact
+            .research/bin/exact.rev
+          key: exact-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.scope.outputs.revision }}-${{ hashFiles('scripts/setup-exact.sh', 'rust-toolchain.toml') }}
+      # PR caches are private to their ref. Populate the base branch cache
+      # even when a merge can reuse successful checks from the PR.
+      - name: Warm the compiler cache for future pull requests
+        if: steps.scope.outputs.exact == 'true' && steps.compiler.outputs.cache-hit != 'true' && steps.checks.outputs.reuse == 'true'
+        run: scripts/setup-exact.sh --cli-only
+      - name: Reuse the verified fixture server
+        if: (steps.scope.outputs.backend == 'true' && steps.checks.outputs.reuse != 'true') || github.event_name == 'workflow_dispatch'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .research/server-*
+          key: test-server-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream/versions.env', 'scripts/test-server.sh') }}
       - name: Check shell scripts
         if: runner.os == 'Linux'
         run: |
@@ -87,12 +125,14 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Verified shared checks ${{ steps.checks.outputs.key }}
         if: steps.checks.outputs.reuse != 'true'
+        env:
+          BASE: ${{ steps.scope.outputs.base }}
         run: |
-          pnpm run typecheck
-          pnpm test
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
+          if [[ -n "$BASE" ]]; then
+            pnpm run review "$BASE"
+          else
+            pnpm run check
+          fi
       - name: Run a temporary T3 server with a local ACP peer
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -150,7 +190,9 @@ jobs:
         run: scripts/setup-exact.sh
       - name: Build development desktop
         if: github.event_name == 'workflow_dispatch' && steps.development.outputs.cache-hit != 'true'
-        run: pnpm build
+        run: |
+          pnpm run check:exact
+          pnpm build
       - name: Save development snapshot for retries
         if: github.event_name == 'workflow_dispatch' && !inputs.force && steps.development.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5

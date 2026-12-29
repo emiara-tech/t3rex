@@ -1,10 +1,29 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { previousCheck } from '../scripts/ci-checks.mjs'
+
+test('CI cannot reuse a green tree that skipped a newly required suite', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 't3rex-scope-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const key = (exact, backend) => {
+    const file = join(dir, exact + '-' + backend)
+    execFileSync(process.execPath, ['scripts/ci-checks.mjs'], {
+      env: {
+        ...process.env,
+        FORCE: 'true',
+        GITHUB_OUTPUT: file,
+        REVIEW_EXACT: String(exact),
+        REVIEW_BACKEND: String(backend),
+      },
+    })
+    return readFileSync(file, 'utf8').match(/^key=(.+)$/m)[1]
+  }
+  assert.equal(new Set([key(false, false), key(false, true), key(true, false), key(true, true)]).size, 4)
+})
 
 test('CI requires an actual successful step from this repository with the same input key', async () => {
   const run = {

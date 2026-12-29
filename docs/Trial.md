@@ -1,13 +1,27 @@
 # Running the trials
 
+## During an edit
+
+Install dependencies with `pnpm install --frozen-lockfile`. Run the smallest test that observes the change, then use [the development commands](../README.md#development) to widen coverage.
+
+| Change | Focused command |
+| --- | --- |
+| Draft editing | `pnpm exec node --test test/draft.test.ts` |
+| Terminal lifetime | `cargo test --locked --test pty` |
+| Shell controls in Contract | `pnpm exact test --target linux --target macos` |
+| Offline page or adapter | `pnpm assets` |
+
+`pnpm exact` runs the pinned CLI in `desktop/`. For a fresh worktree, set `EXACT_BIN` to the absolute path of a trusted compiler at [the same revision](../upstream/versions.env) to reuse it for hostless checks. Otherwise the first check builds the CLI locally. A native build also needs the matching SDK.
+
+When editing [the Contract app](../desktop/app.contract), keep control IDs stable and add a case to [app.test.contract](../desktop/app.test.contract). Use `emit` for workspace events and `answer call` for the native command boundary. Run `pnpm exact fmt --canonical` on the app, then `pnpm check:exact`. See [Exact's testing guide](https://exact.expo.dev/docs/learn/testing) for test steps. `exact verify` explores the app without a device. Its `native-calls` and `protocol-coverage` results leave the local module unproven. Exercise GTK or AppKit and WebKit with `pnpm test:native` for changes across that boundary.
+
+## Full desktop trial
+
 Start with the [source build](../README.md#build-from-source). Linux desktop tests also require Xvfb, xauth, xdotool, xclip, D-Bus and a monospace font. The Ubuntu packages are `xvfb xauth xdotool xclip dbus-x11 fonts-dejavu-core`.
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-pnpm run typecheck
-pnpm test
+pnpm check
+pnpm check:exact
 export T3REX_CLI="$(scripts/test-server.sh)"
 pnpm run test:integration
 pnpm run test:service

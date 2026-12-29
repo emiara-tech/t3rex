@@ -13,8 +13,9 @@ if [[ "${PROFILE:-}" == release ]]; then
 else
   cargo build --bin t3rex-core --locked
 fi
-pnpm run assets
-tmp=$(mktemp -d "$PWD/dist/.stage.XXXXXXXX")
+dest=${2:-dist}
+node scripts/assets.mjs "$dest/studio"
+tmp=$(mktemp -d "$dest/.stage.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 if [[ "$platform" == Darwin ]]; then
   source_app=${1:-desktop/.exact/build/macos/T3RexExperimental.app}
@@ -38,8 +39,8 @@ else
 fi
 mkdir -p "$tools" "$assets"
 install -m 755 "$target/$profile/t3rex-core" "$tools/t3rex-core"
-install -m 644 dist/studio/bridge.cjs "$scripts/bridge.cjs"
-cp dist/studio/{workspace.html,Notices.txt} "$assets/"
+install -m 644 "$dest/studio/bridge.cjs" "$scripts/bridge.cjs"
+cp "$dest/studio/"{workspace.html,Notices.txt} "$assets/"
 if [[ "$profile" == release ]]; then
   scripts/runtime.sh "$tools" "$assets"
   node scripts/notices.mjs "$assets"
@@ -52,8 +53,8 @@ if [[ "$platform" == Darwin ]]; then
   codesign --force --sign - "$out"
   codesign --verify --deep --strict "$out"
 fi
-if [[ -e dist/"$name" ]]; then
-  mv "dist/$name" "$tmp/previous"
+if [[ -e "$dest/$name" ]]; then
+  mv "$dest/$name" "$tmp/previous"
 fi
-mv "$out" "dist/$name"
-echo "dist/$name"
+mv "$out" "$dest/$name"
+echo "$dest/$name"
