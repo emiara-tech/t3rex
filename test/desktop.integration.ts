@@ -1,37 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFile, cp, chmod, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { join, dirname, resolve } from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { join, dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { callTool } from './fixtures/agent.ts'
-import { stopShell } from './fixtures/shell.ts'
+import { desktop } from './fixtures/desktop.ts'
 import { crashFixtureRenderer } from './fixtures/web-process.ts'
-import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isolated, until } from './fixtures/connect.ts'
 
 const mac = process.platform === 'darwin'
-type Pane = {
-  id: string
-  kind: 'shell' | 'agent'
-  folder: string
-  started: boolean
-  draft: string
-  thread?: string
-}
-
 test(
   'native Exact host, production workspace, real PTYs and isolated T3',
   { timeout: 140000 },
   async (t) => {
-    if (!mac)
-      assert.equal(
-        process.env.T3REX_TEST_XVFB,
-        '1',
-        'Run on a private Xvfb display via scripts/test-desktop.sh',
-      )
     const { t3, cwd, options, close, witness, instanceId, draft } = await isolated(true)
     let cleanup: () => Promise<void> = async () => {}
     t.after(async () => {
@@ -41,9 +25,7 @@ test(
         await close()
       }
     })
-    const root = dirname(cwd),
-      profile = join(root, 'workspace'),
-      records = join(root, 'observations.ndjson')
+    const root = dirname(cwd)
     await until(
       'private Codex and Claude fixtures',
       async () => {
@@ -69,27 +51,6 @@ test(
       })
     }
     await until('empty history samples', () => t3.directory.threads.size === samples)
-    const name = mac ? 'T3RexExperimental.app' : 'T3RexExperimental'
-    const stage = join(root, name)
-    const binary = join(stage, mac ? 'Contents/MacOS/T3RexExperimental' : 'app')
-    const helpers = join(stage, mac ? 'Contents/Helpers' : 'bin')
-    const html = join(stage, mac ? 'Contents/Resources/Studio/workspace.html' : 'assets/workspace.html')
-    const wrapper = join(helpers, 't3rex-core')
-    await cp(resolve('dist', name), stage, { recursive: true, verbatimSymlinks: true })
-    await rename(wrapper, join(helpers, 'real-core'))
-    await copyFile('test/fixtures/observe.cjs', wrapper)
-    await chmod(wrapper, 0o700)
-    const code = await readFile('test/fixtures/in-window.js', 'utf8')
-    assert.ok(!code.includes('</script>'))
-    const hash = createHash('sha256').update(code).digest('base64')
-    const original = await readFile(html, 'utf8')
-    const htmlText = original
-      .replace('script-src ', "script-src 'sha256-" + hash + "' ")
-      .replace(/<\/body>\s*<\/html>\s*$/, () => '<script>' + code + '</script></body></html>')
-    assert.ok(htmlText.includes(code))
-    await writeFile(html, htmlText)
-    if (mac)
-      execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', stage], { stdio: 'pipe' })
     const shell = join(root, 'fixture-shell')
     const pipe = 'git diff | agent --split "Review this output"'
     await writeFile(
@@ -125,63 +86,16 @@ test(
     await copyFile(join(cwd, 'example.png'), join(root, 'outside.png'))
     await symlink('../outside.png', join(cwd, 'link.png'))
     await writeFile(join(cwd, 'unsafe.svg'), '<svg onload="window.renderedUnsafe=true"/>')
-    await writeFile(records, '')
     const snapshots = process.env.T3REX_TEST_OUTPUT
     if (snapshots) await mkdir(snapshots, { recursive: true })
-    const host = Object.fromEntries(
-      [
-        'PATH',
-        'LANG',
-        'LC_ALL',
-        'DISPLAY',
-        'XAUTHORITY',
-        'DBUS_SESSION_BUS_ADDRESS',
-        'GDK_BACKEND',
-        'XDG_RUNTIME_DIR',
-        'XDG_SESSION_TYPE',
-        'GSK_RENDERER',
-        'LIBGL_ALWAYS_SOFTWARE',
-        'GTK_A11Y',
-        'LD_LIBRARY_PATH',
-        'WEBKIT_EXEC_PATH',
-        'TMPDIR',
-      ].flatMap((k) => (process.env[k] ? [[k, process.env[k]]] : [])),
-    )
-    const app = spawn(binary, mac ? ['--exact-background', '--exact-appearance', 'dark'] : [], {
-      cwd: root,
-      env: {
-        ...host,
-        HOME: root,
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: '/dev/null',
-        SHELL: shell,
-        T3REX_HOME: profile,
-        T3REX_OPEN: cwd,
-        T3REX_CLI: options.cli,
-        T3CODE_HOME: options.home,
-        T3REX_OBSERVATIONS: records,
-        T3CODE_NO_ANALYTICS: '1',
-      },
-      stdio: ['ignore', 'ignore', 'pipe'],
+    const launched = await desktop(root, 'in-window.js', {
+      SHELL: shell,
+      T3REX_OPEN: cwd,
+      T3REX_CLI: options.cli,
+      T3CODE_HOME: options.home,
     })
-    let errors = ''
-    app.stderr.on('data', (data) => {
-      errors = (errors + String(data)).slice(-2000)
-    })
-    const panes = async (): Promise<Pane[]> => {
-      const path = join(profile, 'workspace.json')
-      return existsSync(path) ? Object.values(JSON.parse(await readFile(path, 'utf8')).panes) : []
-    }
-    cleanup = async () => {
-      if (app.exitCode === null && !app.signalCode) {
-        const exited = once(app, 'exit')
-        app.kill()
-        const timer = setTimeout(() => app.kill('SIGKILL'), 2000)
-        await exited
-        clearTimeout(timer)
-      }
-      for (const pane of await panes()) if (pane.kind === 'shell') await stopShell(pane.id)
-    }
+    const { app, profile, records, panes, errors } = launched
+    cleanup = launched.cleanup
     const xdo = (...args: string[]) =>
       execFileSync('xdotool', args, { encoding: 'utf8', timeout: 7500 }).trim()
     let windowId = ''
@@ -256,7 +170,7 @@ test(
       } catch (e) {
         await snap('failure')
         t.diagnostic((await readFile(records, 'utf8')).slice(-1700))
-        t.diagnostic(errors)
+        t.diagnostic(errors())
         throw e
       }
     }
@@ -549,5 +463,87 @@ test(
     assert.ok(methods.includes('codex turn/start') && methods.includes('claude user'))
     assert.ok(methods.includes('codex answers/verified'))
     assert.equal((await readFile(join(root, 'shell-starts'), 'utf8')).trim().split('\n').length, 2)
+  },
+)
+
+test(
+  'first launch, CLI recovery, duplicate name, model, Git and registration stop short of sending',
+  { timeout: 100000 },
+  async (t) => {
+    const f = await isolated(true)
+    const root = dirname(f.cwd),
+      folder = join(root, 'First project')
+    const cli = join(root, 'cli installed later')
+    let cleanup = async () => {}
+    t.after(async () => {
+      try {
+        await cleanup()
+      } finally {
+        await f.close()
+      }
+    })
+    const window = await desktop(root, 'onboarding.js', { T3REX_CLI: cli, T3CODE_HOME: f.options.home })
+    cleanup = window.cleanup
+    async function observed(name: string) {
+      await until(
+        name,
+        async () => {
+          assert.equal(window.app.exitCode, null, window.errors())
+          const events = (await readFile(window.records, 'utf8'))
+            .split('\n')
+            .slice(0, -1)
+            .map((line) => JSON.parse(line))
+          const error = events.find((e) => e.name === 'failure')
+          if (error) throw Error(error.detail)
+          return events.some((e) => e.name === name)
+        },
+        45000,
+      )
+    }
+    await observed('missing')
+    await symlink(f.options.cli, cli)
+    await observed('registered')
+    await observed('nested')
+    const panes = await window.panes()
+    const nested = join(folder, 'nested')
+    assert.equal(panes.length, 4)
+    assert.ok(panes.every((p) => !p.thread))
+    for (const path of [folder, nested]) {
+      const here = panes.filter((p) => p.folder === path)
+      assert.deepEqual(here.map((p) => p.kind).sort(), ['agent', 'shell'])
+      assert.equal(
+        here.find((p) => p.kind === 'agent')?.draft,
+        path === folder ? 'short-reply' : 'check this folder',
+      )
+    }
+    assert.ok(existsSync(join(folder, '.git', 'HEAD')))
+    assert.equal(existsSync(join(nested, '.git')), false)
+    assert.equal(await readFile(join(f.cwd, 'example.txt'), 'utf8'), 'original\n')
+    await until('added project', () => !!f.t3.directory.findProject(folder))
+    assert.equal(f.t3.directory.threads.size, 0)
+    const helper = join(window.profile, 'bin/t3rex')
+    const shell = panes.find((p) => p.kind === 'shell' && p.folder === nested)!
+    const result = await callTool(
+      helper,
+      { HOME: root, T3REX_HOME: window.profile, T3REX_PANE: shell.id },
+      'doctor',
+      {},
+    )
+    assert.match(result, /Mistral Vibe \(fixture\) · ready/)
+    assert.ok(result.includes(nested) && result.includes('different T3 checkout'))
+    assert.ok(!result.includes('short-reply') && !result.includes('check this folder'))
+    const report = JSON.parse(
+      execFileSync(helper, ['doctor', '--json'], {
+        cwd: folder,
+        env: { HOME: root, PATH: process.env.PATH, T3REX_CLI: cli, T3CODE_HOME: f.options.home },
+        encoding: 'utf8',
+        timeout: 25_000,
+      }),
+    )
+    assert.equal(report.registered, true)
+    assert.equal(report.checkout, folder)
+    assert.equal(report.state, 'connected')
+    assert.equal(report.preferred.instanceId, f.instanceId)
+    assert.equal(f.t3.directory.threads.size, 0)
   },
 )

@@ -2,7 +2,8 @@
 //! T3 protocol I/O. Neither the web content nor the PTYs receive T3 credentials.
 mod agents;
 mod calls;
-use crate::control;
+mod project;
+use crate::{control, setup};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{ChildStdin, Command, Stdio},
+    process::{ChildStdin, Stdio},
     sync::mpsc::{self, SyncSender},
     thread,
     time::{Duration, Instant},
@@ -43,6 +44,18 @@ enum Incoming {
 enum Op {
     Sync,
     Projects,
+    Setup {
+        ticket: Id,
+        check: setup::Check,
+        pane: Option<Id>,
+    },
+    Project {
+        ticket: Id,
+        project: project::Project,
+    },
+    PrivateShell {
+        ticket: Id,
+    },
     Bounds {
         width: f64,
         height: f64,
@@ -166,33 +179,7 @@ struct Bridge {
 
 impl Bridge {
     fn start(tx: Tx) -> Result<Self> {
-        let folder = env::current_exe()?
-            .parent()
-            .context("No helper folder")?
-            .to_owned();
-        // A macOS bundle reserves Contents/Helpers for signed executables.
-        // A standalone copy of the service keeps its adapter alongside it.
-        let script = if cfg!(target_os = "macos") && folder.ends_with("Contents/Helpers") {
-            folder.join("../Resources/Studio/bridge.cjs")
-        } else {
-            folder.join("bridge.cjs")
-        };
-        ensure!(
-            script.is_file(),
-            "Missing T3 adapter. Rebuild the application."
-        );
-        let bundled = folder.join("node");
-        let node = if bundled.is_file() {
-            bundled
-        } else {
-            PathBuf::from("node")
-        };
-        let mut child = Command::new(node)
-            .arg(script)
-            .current_dir(folder)
-            .env_remove("T3REX_OPEN")
-            .env_remove("NODE_OPTIONS")
-            .env_remove("NODE_PATH")
+        let mut child = setup::adapter()?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -253,6 +240,8 @@ struct Studio<'a> {
     media: HashMap<Id, crate::media::Root>,
     bridge: Option<Bridge>,
     projects: Option<(Id, Instant)>,
+    checking: bool,
+    creating: bool,
     retry: Instant,
     tx: Tx,
     retry_files: HashMap<PathBuf, Instant>,
@@ -625,6 +614,13 @@ impl Studio<'_> {
 
     fn page(&mut self, op: Op) -> Result<()> {
         match op {
+            Op::Setup {
+                ticket,
+                check,
+                pane,
+            } => self.check_setup(ticket, check, pane),
+            Op::Project { ticket, project } => self.start_project(ticket, project),
+            Op::PrivateShell { ticket } => self.private_shell(ticket),
             Op::Projects => self.list_projects(),
             Op::Sync => {
                 self.terms.clear();
@@ -961,6 +957,8 @@ fn serve(folder: Option<&Path>, peer: Option<&crate::remote::Peer>) -> Result<()
         media: HashMap::new(),
         bridge: None,
         projects: None,
+        checking: false,
+        creating: false,
         retry: Instant::now(),
         tx,
         retry_files: HashMap::new(),

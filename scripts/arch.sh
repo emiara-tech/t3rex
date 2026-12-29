@@ -40,7 +40,9 @@ docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
     test -x extracted/usr/bin/t3rex-experimental
     test -x extracted/usr/bin/t3rex-core
   '
-(cd "$tmp" && sha256sum ./*.pkg.tar.zst | sed 's|  \./|  |' > SHA256SUMS && sha256sum -c SHA256SUMS)
+install -m755 scripts/install.sh "$tmp/install.sh"
+install -m644 packaging/START-HERE.md "$tmp/START-HERE.md"
+(cd "$tmp" && sha256sum ./*.pkg.tar.zst install.sh START-HERE.md | sed 's|  \./|  |' > SHA256SUMS && sha256sum -c SHA256SUMS)
 mkdir -p "$products/arch"
-mv "$tmp"/*.pkg.tar.zst "$tmp/SHA256SUMS" "$products/arch/"
+mv "$tmp"/*.pkg.tar.zst "$tmp/SHA256SUMS" "$tmp/install.sh" "$tmp/START-HERE.md" "$products/arch/"
 echo "Arch package and checksum are in $products/arch."

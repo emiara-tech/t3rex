@@ -17,6 +17,16 @@ const check = (...args) =>
 assert.equal(check(join(tools, 'node'), ['-v']), 'v' + version)
 check(join(tools, 'node'), ['--check', join(mac ? assets : tools, 'bridge.cjs')])
 check(join(tools, 't3rex-core'), ['agent', '--help'])
+// No development PATH, user account, running server or window is required.
+const report = JSON.parse(
+  execFileSync(join(tools, 't3rex-core'), ['doctor', '--json'], {
+    encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin', HOME: products, T3CODE_HOME: join(products, 'empty-home') },
+    timeout: 10_000,
+  }),
+)
+assert.equal(report.node, version)
+assert.equal(report.state, 'stopped')
 assert.match(read('Node-LICENSE.txt'), /Node\.js/)
 assert.match(read('Rust-Copyright.html'), /copyright/i)
 const notices = read('Notices.txt')

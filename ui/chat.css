@@ -225,6 +225,17 @@ h4 {
   font-size: 0.95em;
   color: var(--text);
 }
+#use-checkout,
+#setup-guide {
+  margin: 13px auto 0;
+  color: var(--mint);
+  padding: 6px 10px;
+  background: #91e7ce0e;
+}
+#use-checkout:hover,
+#setup-guide:hover {
+  background: #91e7ce20;
+}
 #setup {
   display: flex;
   flex-wrap: wrap;

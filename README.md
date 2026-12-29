@@ -4,20 +4,36 @@
 
 Put a shell and a graphical agent in the same split tree. Move either one into a tab or another split while it runs. T3Rex owns the layout, terminals and unsent drafts. Your local T3 Code server owns the conversations, providers and permission decisions. Rex is optional.
 
+## Start your first project
+
+1. **Install T3Rex.** Unpack a trusted [desktop build](#try-a-package) for your system. In the directory containing `install.sh` and `SHA256SUMS`, run `bash install.sh --check` to see what will be installed, then `bash install.sh`. You can also [build from source](#build-from-source).
+2. **Open T3Rex Experimental** without a folder and choose **Set up T3Rex**. The guide checks the shell, Git, Node and the local T3 Code command. Choose **Use shell only** to start without an account. Return any time from **Commands → Set up T3Rex**.
+3. **Connect an agent.** Follow the guide to [install the T3 command](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md) if needed. Connect to the local server or choose to start it. In **Provider settings**, enable a provider and complete sign-in. Select **Check again**, then choose a provider and model. Keep credentials out of drafts. Sharing the window with agents is [a separate choice](#share-the-window-with-an-agent).
+4. **Choose a location.** Create a new directory, optionally initialize Git, or open an existing folder. Write an optional first message. Review the checkout, model and permissions in the agent pane. **Add folder to T3** registers a new project. **Send** starts the conversation.
+
+For help from a terminal, run `t3rex doctor` inside T3Rex or `t3rex-core doctor` from an installed Linux package. Add `--json` for a script. An agent sharing the window can use the **doctor** tool. These checks can request temporary read access to a running local server. They leave a stopped server alone.
+
 ![T3Rex on Linux showing a terminal with a Git diff and a T3 conversation reviewing the same change](docs/Workspace.png)
 
 *The packaged Linux app reviewing a sample checkout. A local fixture supplied the reply through T3 Code.*
 
 ## From a shell to a conversation
 
-Open a project folder and run this in the **T3Rex terminal**.
+In the **T3Rex terminal**, try this even in a brand-new folder.
+
+```sh
+agent --here "Help me plan my first step"
+```
+
+This appends to the only agent in the tab if its checkout matches. Otherwise a draft opens beside your shell. Review the text, folder, model and permissions before pressing **Send**.
+
+Once you have unstaged changes in Git, you can include them in a new draft.
 
 ```sh
 git diff | agent --split "Review these changes"
-git status --short | agent --here
 ```
 
-A draft opens beside your shell. The second command appends to the only agent in the tab if its checkout matches. Otherwise it opens a new split. Review the text, folder, model and permissions before pressing **Send**. Piping never submits a message. Use `--below` for a vertical split or `--tab` for a new tab. A draft can hold up to 512 KiB of UTF-8 text.
+Piping never submits a message. Use `--below` for a vertical split or `--tab` for a new tab. A draft can hold up to 512 KiB of UTF-8 text.
 
 Select terminal text and press **Ctrl+B**, then **A**, to add the selection to a draft. In a conversation, **Shell** opens a terminal in the thread's checkout. **History** resumes another conversation without replacing the current draft.
 
@@ -57,11 +73,15 @@ A command an agent runs in a T3Rex shell has your permissions, even if the agent
 
 ## Try a package
 
-Run the [Desktop workflow](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml) manually to publish Linux and macOS artifacts, or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. Install and configure the T3 CLI separately for agent panes.
+Download an artifact from a trusted manual [Desktop workflow](https://github.com/emiara-tech/t3rex/actions/workflows/desktop.yml) run or build your own with `pnpm run package` after setup. Each archive includes the app, a private Node runtime for the T3 adapter and third-party notices. A checksum can catch a corrupt download. Verify the source before running any script.
+
+The included installer chooses a matching Ubuntu or Arch package when available. It uses your system package manager for dependencies. With a portable Linux archive it checks the libraries and installs into `~/.local/opt/T3RexExperimental`. Run `~/.local/opt/T3RexExperimental/t3rex-experimental` to launch or add `--check` to repeat the library check. On macOS it verifies the signature and copies the app to `~/Applications`. Per-user installs stop if a copy already exists.
+
+For manual installation, keep these platform requirements in mind.
 
 - **Ubuntu 24.04 amd64** · In the directory with the checksums and packages, run `sha256sum -c SHA256SUMS` and install the matching `.deb` with `sudo apt install ./T3Rex-*-ubuntu-24.04-amd64.deb`. Open T3Rex Experimental from the menu or run `t3rex-experimental "$PWD"`. The package supplies an AppArmor profile for the installed WebKit host. The sandbox stays enabled.
 - **Arch Linux and Omarchy x86-64** · In the Arch package directory, run `sha256sum -c SHA256SUMS` and install the verified package with `sudo pacman -U ./t3rex-experimental-*.pkg.tar.zst`. Pacman resolves the GTK and WebKitGTK dependencies. The launcher and SSH helper are on PATH.
-- **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental "$PWD"`. Keep the directory together. This needs compatible glibc, GTK 4, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.
+- **Other x86-64 Linux systems** · Check the sums, extract the tarball and run `T3RexExperimental/t3rex-experimental`. Keep the directory together. This needs compatible glibc, GTK 4.14+, WebKitGTK 6, and permission for WebKit to create its sandbox. On systems restricting unprivileged user namespaces, use a system package with a path-specific policy.
 - **Apple silicon** · For a local build, run `shasum -a 256 -c SHA256SUMS` in `dist/packages` and open the unzipped application. The experimental app is ad hoc signed. Downloaded archives lack Developer ID signing and notarization, so Gatekeeper can block them. Build locally to try it.
 
 ## Build from source
@@ -78,17 +98,17 @@ scripts/setup-exact.sh
 pnpm build
 ```
 
-Launch the result for your platform. Omit `T3REX_OPEN` to restore the last workspace.
+Launch the result for your platform. A fresh profile opens the welcome screen. Later launches restore the last workspace. Prefix the command with `T3REX_OPEN="$PWD"` to jump straight into the current folder.
 
 ```sh
 # Linux
-T3REX_OPEN="$PWD" dist/T3RexExperimental/app
+dist/T3RexExperimental/app
 
 # macOS
-T3REX_OPEN="$PWD" dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
+dist/T3RexExperimental.app/Contents/MacOS/T3RexExperimental
 ```
 
-Run `pnpm run package` to rebuild in release mode and write archives and SHA-256 checksums to `dist/packages`. The Ubuntu package also requires `dpkg-deb` and `xz-utils`. The intermediate host built by Exact alone omits the workspace service and assets. Distribute only the assembled packages.
+Run `pnpm run package` to rebuild in release mode and write the installer, archives and SHA-256 checksums to `dist/packages`. Linux release builds need `dpkg-deb` (from `dpkg`) and `xz` even for a portable archive. The intermediate host built by Exact alone omits the workspace service and assets. Distribute only the assembled packages.
 
 On x86-64 Linux, `pnpm run package:arch` converts the verified portable archive into a pacman package in `dist/packages/arch`. It requires Docker for the pinned Arch builder. To use a release from another build machine, pass the directory containing its tarball and checksums as the last argument. Build from a matching checkout and a trusted archive.
 

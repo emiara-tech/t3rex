@@ -289,6 +289,26 @@ impl Turn {
             "open" => self.open(input(what)?),
             "arrange" => self.arrange(input(what)?),
             "point" => self.point(input(what)?),
+            "doctor" => {
+                ensure!(what == json!({}), "The setup check takes no arguments.");
+                let me = self.me;
+                let folder = self.with(move |s| {
+                    ensure!(
+                        s.book.panes[&me].agents != Access::Hidden,
+                        "The person keeps this pane private."
+                    );
+                    s.folder(me)
+                })?;
+                let report = crate::setup::report(crate::setup::Check::Connect, Some(&folder));
+                self.with(move |s| {
+                    ensure!(
+                        s.book.panes[&me].agents != Access::Hidden,
+                        "The person keeps this pane private."
+                    );
+                    ensure!(s.folder(me)? == folder, "Your folder changed. Check again.");
+                    Ok(crate::setup::summary(&report))
+                })
+            }
             other => bail!("T3Rex has no tool called {other}."),
         }
     }

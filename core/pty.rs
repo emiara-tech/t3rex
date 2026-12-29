@@ -434,6 +434,17 @@ impl Drop for RemoveSocket {
     }
 }
 
+pub fn executable(path: &Path) -> bool {
+    path.is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
+}
+
+pub fn shell() -> PathBuf {
+    env::var_os("SHELL")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && executable(p))
+        .unwrap_or_else(|| "/bin/sh".into())
+}
+
 pub fn serve(id: Id, size: Size) -> Result<()> {
     let home = store::home()?;
     let dir = env::current_dir()?;
@@ -443,10 +454,7 @@ pub fn serve(id: Id, size: Size) -> Result<()> {
     if path.try_exists()? {
         fs::remove_file(&path)?;
     }
-    let shell = env::var_os("SHELL")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_file())
-        .unwrap_or_else(|| "/bin/sh".into());
+    let shell = shell();
     let mut command = CommandBuilder::new(&shell);
     command.arg("-i");
     command.cwd(&dir);

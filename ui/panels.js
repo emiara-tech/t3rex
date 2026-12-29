@@ -232,10 +232,17 @@ export function panels(focus) {
     }
     if (e.key === 'Tab') {
       const targets = [
-        ...shade.querySelectorAll('input,textarea,button:not(:disabled),pre[tabindex="0"]'),
-      ]
+        ...shade.querySelectorAll('input,textarea,button,select,summary,[tabindex="0"]'),
+      ].filter((el) => !el.disabled && el.getClientRects().length)
       const i = targets.indexOf(document.activeElement)
-      if (targets.length) targets[(i + (e.shiftKey ? -1 : 1) + targets.length) % targets.length].focus()
+      if (targets.length)
+        targets[
+          i < 0
+            ? e.shiftKey
+              ? targets.length - 1
+              : 0
+            : (i + (e.shiftKey ? -1 : 1) + targets.length) % targets.length
+        ].focus()
       return true
     }
     if (e.target?.closest?.('button') && e.key === 'Enter') return false
@@ -265,6 +272,7 @@ export function panels(focus) {
     }
   }
   return {
+    show,
     key,
     choose,
     edit,

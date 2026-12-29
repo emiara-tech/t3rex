@@ -100,6 +100,30 @@ test(
         assert.equal((await service.book()).sessions.length, 0)
       },
     )
+    await t.test(
+      'setup inspects offline and releases temporary read access before replying',
+      async () => {
+        const scopes = () => readFile(join(root, 'scopes'), 'utf8')
+        let expected = await scopes()
+        for (const check of ['inspect', 'connect', 'refresh']) {
+          const ticket = randomUUID()
+          const reply = await service.wait(
+            'setup ' + check,
+            (e) => e.op === 'setup' && e.ticket === ticket,
+            service.send({ op: 'setup', check, ticket }),
+          )
+          assert.equal(reply.report?.state, check === 'inspect' ? 'running' : 'connected')
+          if (check !== 'inspect') {
+            expected += 'orchestration:read\nrevoked\n'
+            assert.ok(reply.report?.providers?.some((p) => p.id === instanceId && p.status === 'ready'))
+          }
+          assert.equal(await scopes(), expected)
+        }
+        assert.equal(t3.directory.threads.size, 0)
+        assert.equal(t3.directory.projects.size, 1)
+        assert.equal((await service.book()).sessions.length, 0)
+      },
+    )
     await t.test('only the profile owner can open its store', async () => {
       const second = studio(exe, env)
       try {

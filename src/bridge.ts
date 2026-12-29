@@ -4,8 +4,16 @@ import { createInterface } from 'node:readline'
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { desktopJson } from './desktop.ts'
-import { Connection, localOptions, startServer, ServerMissing, RequestTimeout } from './t3/connection.ts'
+import {
+  CliMissing,
+  Connection,
+  localOptions,
+  startServer,
+  ServerMissing,
+  RequestTimeout,
+} from './t3/connection.ts'
 import { T3 } from './t3/client.ts'
+import { diagnose, type Check } from './t3/setup.ts'
 import { inspectable, itemBody, preview } from './t3/detail.ts'
 import { FrameEncoder, type DisplayRow } from './t3/frames.ts'
 import { available, status, isWorking } from './t3/state.ts'
@@ -507,9 +515,11 @@ async function route(m: Action) {
       process.stdout.write(desktopJson({ ...result, locations }) + '\n')
     } catch (err) {
       const message =
-        err instanceof ServerMissing
-          ? 'T3 Code is offline. Open an agent pane to connect or start the server.'
-          : 'Could not read T3 projects. Check the connection and try again.'
+        err instanceof CliMissing
+          ? err.message
+          : err instanceof ServerMissing
+            ? 'T3 Code is offline. Open Commands → Set up T3Rex to start the server.'
+            : 'Could not read T3 projects. Check the connection and try again.'
       process.stdout.write(desktopJson({ ...result, message }) + '\n')
     }
     return
@@ -578,7 +588,11 @@ async function route(m: Action) {
       await startServer(localOptions(), last.folder)
       await connect()
     } catch (e) {
-      emit(last, { kind: 'offline', message: (e as Error).message, canStart: true })
+      emit(last, {
+        kind: 'offline',
+        message: (e as Error).message,
+        canStart: !(e instanceof CliMissing),
+      })
     }
     return
   }
@@ -610,16 +624,29 @@ async function route(m: Action) {
     last.busy = false
   }
 }
-const lines = createInterface({ input: process.stdin })
-lines.on('line', (line) => {
-  try {
-    void route(JSON.parse(line)).catch(() =>
-      offline(new Error('T3 adapter received an unexpected response. Reconnecting…')),
-    )
-  } catch {
-    /* ignore malformed input */
-  }
-})
+if (process.argv[2] === '--setup') {
+  // A short-lived, independent reader can run before a workspace exists.
+  // Closing this process never changes a live pane's connection or draft.
+  void diagnose(process.argv[3] as Check, process.argv[4]).then(
+    (result) => process.stdout.write(desktopJson(result) + '\n'),
+    () => {
+      process.exitCode = 1
+    },
+  )
+} else {
+  const lines = createInterface({ input: process.stdin })
+  lines.on('line', (line) => {
+    try {
+      void route(JSON.parse(line)).catch(() =>
+        offline(new Error('T3 adapter received an unexpected response. Reconnecting…')),
+      )
+    } catch {
+      /* ignore malformed input */
+    }
+  })
+  lines.on('close', shutdown)
+  process.on('SIGTERM', shutdown)
+}
 async function shutdown() {
   if (closing) return
   closing = true
@@ -633,5 +660,3 @@ async function shutdown() {
   ])
   process.exit(0)
 }
-lines.on('close', shutdown)
-process.on('SIGTERM', shutdown)

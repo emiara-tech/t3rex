@@ -176,6 +176,10 @@ export function createTerminal(host, id, api) {
   term.onResize(({ cols, rows }) => {
     if (mounted && live) post({ op: 'size', size: { cols, rows } })
   })
+  // The DOM renderer rounds its canvas to whole pixels. Near a cell
+  // boundary a fit can differ by one column depending on the previous
+  // grid. Restore the same columns after a split, zoom or window resize.
+  const columns = new Map()
   function layout() {
     if (disposed || host.clientWidth < 6 || host.clientHeight < 6 || !host.getClientRects().length)
       return
@@ -186,7 +190,16 @@ export function createTerminal(host, id, api) {
     if (width !== surface.clientWidth || height !== surface.clientHeight) {
       width = surface.clientWidth
       height = surface.clientHeight
-      fit.fit()
+      const key = width + '/' + devicePixelRatio
+      const previous = columns.get(key)
+      const proposed = previous && fit.proposeDimensions()
+      if (previous && proposed && Math.abs(proposed.cols - previous) === 1) {
+        term.resize(previous, proposed.rows)
+      } else {
+        fit.fit()
+        columns.set(key, term.cols)
+        if (columns.size > 32) columns.delete(columns.keys().next().value)
+      }
     }
     if (!mounted) {
       mounted = true
@@ -283,6 +296,7 @@ export function createTerminal(host, id, api) {
       term.options.fontSize = size
       // The pane's bounding box did not change. Force the next layout to
       // remeasure cells and propagate its new columns and rows to the PTY.
+      columns.clear()
       width = height = 0
     },
     layout,

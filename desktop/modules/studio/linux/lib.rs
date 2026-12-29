@@ -276,6 +276,18 @@ impl Implementation for StudioView {
             .downcast()
             .expect("WebKitGTK 6");
         page.set_focusable(true);
+        // Exact's generic GTK default leaves no room for a terminal and
+        // conversation side by side. Respect any size already chosen by
+        // the host, and never reapply a default when reattaching.
+        let mounted = Cell::new(false);
+        page.connect_root_notify(move |page| {
+            let Some(window) = page.root().and_downcast::<gtk::Window>() else {
+                return;
+            };
+            if !mounted.replace(true) && window.default_size() == (540, 480) {
+                window.set_default_size(1120, 740);
+            }
+        });
         // SAFETY: both objects are borrowed from the live WebKitWebView. Its
         // GObject "settings" property is write-only on WebKitGTK 6.
         let settings: Object = unsafe { from_glib_none(webkit_web_view_get_settings(raw(&page))) };
