@@ -4,16 +4,31 @@ on:
     branches: [main, expo-exact]
   pull_request:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Native builds to verify and package
+        type: choice
+        options: [both, linux, macos-26]
+        default: both
+      force:
+        description: Run shared checks and rebuild staged apps even on a retry
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   desktop:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["linux","macos-26"]' || '["linux"]') }}
+        os: ${{ fromJSON(inputs.platform == 'macos-26' && '["macos-26"]' || inputs.platform == 'both' && '["linux","macos-26"]' || '["linux"]') }}
     # Set LINUX_RUNNER to ubuntu-24.04 to use GitHub-hosted runners.
     runs-on: ${{ matrix.os == 'linux' && (vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404') || matrix.os }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 20 }}
@@ -24,6 +39,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "26"
@@ -31,7 +47,14 @@ jobs:
       - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
         with:
           cache: true
+      - name: Look up matching shared checks
+        id: checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: node scripts/ci-checks.mjs
       - name: Cache Rust dependencies and core build
+        if: steps.checks.outputs.reuse != 'true' || github.event_name == 'workflow_dispatch'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
@@ -59,9 +82,12 @@ jobs:
             # Let only the fixture app start WebKit's own sandbox on this runner.
             sudo apparmor_parser -r test/host/fixture.apparmor
           fi
-      - name: Check dependencies and shared behavior
+      - name: Install locked dependencies
+        if: steps.checks.outputs.reuse != 'true' || github.event_name == 'workflow_dispatch'
+        run: pnpm install --frozen-lockfile
+      - name: Verified shared checks ${{ steps.checks.outputs.key }}
+        if: steps.checks.outputs.reuse != 'true'
         run: |
-          pnpm install --frozen-lockfile
           pnpm run typecheck
           pnpm test
           cargo fmt --check
@@ -86,15 +112,29 @@ jobs:
             pkg-config --modversion gtk4 webkitgtk-6.0
           fi > "$RUNNER_TEMP/native-versions"
           echo "identity=${RUNNER_OS}-${RUNNER_ARCH}-${EXACT_REV}-$(shasum -a 256 "$RUNNER_TEMP/native-versions" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore development snapshot for retries
+        if: github.event_name == 'workflow_dispatch' && !inputs.force
+        id: development
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: dist/${{ runner.os == 'macOS' && 'T3RexExperimental.app' || 'T3RexExperimental' }}
+          key: development-${{ github.run_id }}-${{ steps.checks.outputs.key }}-${{ steps.native.outputs.identity }}
+      - name: Restore release snapshot for retries
+        if: github.event_name == 'workflow_dispatch' && !inputs.force
+        id: release
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: dist/packages
+          key: release-${{ github.run_id }}-${{ steps.checks.outputs.key }}-${{ steps.native.outputs.identity }}
       - name: Cache Exact CLI and SDK
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && (steps.development.outputs.cache-hit != 'true' || steps.release.outputs.cache-hit != 'true')
         id: sdk
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .research/bin
           key: exact-${{ steps.native.outputs.identity }}-${{ hashFiles('rust-toolchain.toml', 'scripts/setup-exact.sh', 'scripts/linux-sdk.sh') }}
       - name: Cache Exact native modules and Apple archives
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && (steps.development.outputs.cache-hit != 'true' || steps.release.outputs.cache-hit != 'true')
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
@@ -103,13 +143,20 @@ jobs:
             .research/exact/target/skelios
             .research/exact/target/dev-macos/native
           key: modules-${{ steps.native.outputs.identity }}-${{ hashFiles('rust-toolchain.toml', 'scripts/setup-exact.sh', 'scripts/linux-sdk.sh', 'desktop/**', 'upstream/*.patch', 'upstream/*.sh', 'scripts/build.sh', 'scripts/linux-rustc.sh', 'scripts/package.sh') }}
-      - name: Build the Exact SDK and desktop
-        if: github.event_name == 'workflow_dispatch'
+      - name: Prepare the Exact SDK for development
+        if: github.event_name == 'workflow_dispatch' && steps.development.outputs.cache-hit != 'true'
         env:
           EXACT_CLI_CACHED: ${{ steps.sdk.outputs.cache-hit }}
-        run: |
-          scripts/setup-exact.sh
-          pnpm build
+        run: scripts/setup-exact.sh
+      - name: Build development desktop
+        if: github.event_name == 'workflow_dispatch' && steps.development.outputs.cache-hit != 'true'
+        run: pnpm build
+      - name: Save development snapshot for retries
+        if: github.event_name == 'workflow_dispatch' && !inputs.force && steps.development.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: dist/${{ runner.os == 'macOS' && 'T3RexExperimental.app' || 'T3RexExperimental' }}
+          key: development-${{ github.run_id }}-${{ steps.checks.outputs.key }}-${{ steps.native.outputs.identity }}
       - name: Verify the staged service under process and storage failures
         if: github.event_name == 'workflow_dispatch'
         run: pnpm run test:service
@@ -119,9 +166,21 @@ jobs:
       - name: Exercise the native host and real workspace
         if: github.event_name == 'workflow_dispatch'
         run: pnpm run test:desktop
+      # A failed desktop test can now be retried before compiling anything for release.
+      - name: Prepare the Exact SDK for release after a development cache hit
+        if: github.event_name == 'workflow_dispatch' && steps.development.outputs.cache-hit == 'true' && steps.release.outputs.cache-hit != 'true'
+        env:
+          EXACT_CLI_CACHED: ${{ steps.sdk.outputs.cache-hit }}
+        run: scripts/setup-exact.sh
       - name: Assemble and verify the release archives
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && steps.release.outputs.cache-hit != 'true'
         run: pnpm run package
+      - name: Save release snapshot for retries
+        if: github.event_name == 'workflow_dispatch' && !inputs.force && steps.release.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: dist/packages
+          key: release-${{ github.run_id }}-${{ steps.checks.outputs.key }}-${{ steps.native.outputs.identity }}
       - name: Install the release in the disposable Ubuntu runner
         if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: |
@@ -138,5 +197,6 @@ jobs:
           name: T3Rex-${{ matrix.os }}-${{ github.sha }}
           path: dist/packages/
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
           compression-level: 0

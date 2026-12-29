@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Connection, findCli, ServerMissing, startServer } from '../src/t3/connection.ts'
@@ -82,7 +82,7 @@ test('provider choices distinguish recovery steps, respect folder overrides and 
     models: [{ slug: 'local', name: 'Local', isDefault: true, capabilities: { optionDescriptors: [] } }],
     ...patch,
   })
-  d.projects.set('project', { id: 'project', title: 'secret', workspaceRoot: folder })
+  d.projects.set('project', { id: 'project', title: 'secret', workspaceRoot: await realpath(folder) })
   d.config = {
     providers: [
       provider('works'),

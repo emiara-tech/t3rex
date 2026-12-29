@@ -9,12 +9,13 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "verify": "node scripts/verify.mjs",
     "build": "bash scripts/build.sh",
     "icon": "node scripts/icon.mjs",
     "package": "bash scripts/package.sh",
     "package:arch": "bash scripts/arch.sh",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.ts",
+    "test": "node --test test/*.test.ts test/*.test.mjs",
     "test:integration": "node --test test/server.integration.ts",
     "test:service": "node --test --test-concurrency=1 test/service.integration.ts test/drivers.integration.ts",
     "test:desktop": "bash scripts/test-desktop.sh",
