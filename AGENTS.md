@@ -1,9 +1,12 @@
-# T3Rex development
+# Working on T3Rex
 
-- Check the branch and working tree first. Keep unrelated worktree edits intact.
-- Install with `pnpm install --frozen-lockfile` after checkout or dependency changes.
-- Use `pnpm run verify web` for UI, TypeScript and assets, `pnpm run verify rust` for core changes, or `pnpm run verify` for both. Run the affected suites before handing off. Use `--force` after environment changes or when investigating flaky behavior.
-- Linked worktrees share successful local checks for 24 hours in the common Git directory under `t3rex-verification/`. The verifier fingerprints source including local edits, lockfiles, commands, platform and tool versions. These results cover only the listed checks. Run `pnpm run assets` when you need fresh generated files in this checkout.
-- Keep Exact's SDK and native caches in their original checkout. Never copy path-bound Swift caches between worktrees. For UI or core edits with an unchanged local development host, use `scripts/stage.sh` on macOS or pass the existing Exact bundle directory on Linux. Rebuild with `pnpm build` after native changes or when unsure.
-- Use the [test guide](docs/Trial.md) for integration, SSH, native and package checks. Keep release testing on disposable runners. Avoid manual CI for intermediate edits.
-- For native CI, select the affected platform in Desktop. Use both for cross-platform changes and releases. Retry failed jobs in the original run to reuse matching builds. Report actual tests, reused checks and anything unverified.
+- Start with the behavior someone should be able to observe. Reproduce a bug or write a focused test before changing that behavior. Keep each review to one coherent change.
+- Check the branch and working tree first. Keep unrelated edits intact. Use pnpm for JavaScript and TypeScript. Run `pnpm install --frozen-lockfile` after checkout or dependency changes. Use pixi for Python environments.
+- Put native controls and their tests in `desktop/`, WebKit interactions in `ui/`, the T3 adapter in `src/` and workspace ownership in `core/`. Keep platform integration in `desktop/modules/studio/`. See [Architecture](docs/Architecture.md) for the boundaries.
+- For Exact work, use `pnpm exact` from the root. Follow the [test guide](docs/Trial.md) and the pinned CLI's help. Keep the application offline and use isolated fixtures for automated tests.
+- Run the focused test while editing. Use `pnpm run verify web` for UI, TypeScript and assets, `pnpm run verify rust` for core changes or `pnpm run verify` for both. Use `pnpm review` for the branch and working tree. When CI is running the same checks on the same revision, review the diff in parallel.
+- Linked worktrees share successful verification results for 24 hours under `t3rex-verification/` in the common Git directory. Only checks with matching inputs are covered. Use `pnpm run verify --force` after environment changes or when investigating flaky behavior. Run `pnpm assets` for fresh local files.
+- Keep the SDK and path-bound native caches in their original checkout. Use `pnpm dev` to reuse the development host after UI or core edits. For manual staging use `scripts/stage.sh` on macOS or pass the existing Exact bundle directory on Linux. Rebuild with `pnpm build` after native changes or when unsure.
+- Run relevant native tests separately. Reserve manual Desktop CI for affected platforms, both for cross-platform changes and releases. Retry failed jobs in the original run to reuse matching builds. Test releases on disposable runners. Report what ran, what was reused and any untested platforms.
+- For review, describe the observable change, the regression test and any remaining risks. Check that findings are addressed and required checks pass on the latest revision before an authorized merge.
+- Document durable decisions and conventions. Keep experiments and one-off measurements out of project documentation.

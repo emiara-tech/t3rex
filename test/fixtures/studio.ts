@@ -1,8 +1,15 @@
+import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { until } from './connect.ts'
 import type { Frame } from '../../src/t3/frames.ts'
+
+const macApp = !process.env.T3REX_TEST_TOOLS && process.platform === 'darwin'
+export const tools =
+  process.env.T3REX_TEST_TOOLS ??
+  resolve('dist', macApp ? 'T3RexExperimental.app/Contents/Helpers' : 'T3RexExperimental/bin')
+export const adapter = join(tools, macApp ? '../Resources/Studio/bridge.cjs' : 'bridge.cjs')
 
 export type Pane = {
   id: string

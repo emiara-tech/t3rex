@@ -4,7 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { previousCheck } from '../scripts/ci-checks.mjs'
+import { checkKey, previousCheck } from '../scripts/ci-checks.mjs'
+
+test('CI cannot reuse a green tree that skipped a newly required suite', () => {
+  const key = (exact, backend) =>
+    checkKey({ REVIEW_EXACT: String(exact), REVIEW_BACKEND: String(backend) }, () => 'fixed')
+  assert.equal(new Set([key(false, false), key(false, true), key(true, false), key(true, true)]).size, 4)
+})
 
 test('CI requires an actual successful step from this repository with the same input key', async () => {
   const run = {

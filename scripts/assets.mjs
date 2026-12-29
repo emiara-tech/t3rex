@@ -5,7 +5,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 
-const root = resolve('dist/studio')
+const root = resolve(process.argv[2] ?? 'dist/studio')
 const read = (file) => readFile(file, 'utf8')
 await mkdir(root, { recursive: true })
 await build({

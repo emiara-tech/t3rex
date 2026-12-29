@@ -1,13 +1,27 @@
 # Running the trials
 
+## During an edit
+
+Install dependencies with `pnpm install --frozen-lockfile`. Run the smallest test that observes the change, then use [the development commands](../README.md#development) to widen coverage.
+
+| Change | Focused command |
+| --- | --- |
+| Draft editing | `pnpm exec node --test test/draft.test.ts` |
+| Terminal lifetime | `cargo test --locked --test pty` |
+| Shell controls in Contract | `pnpm exact test --target linux --target macos` |
+| Offline page or adapter | `pnpm assets` |
+
+`pnpm exact` runs the pinned CLI in `desktop/`. For a fresh worktree, set `EXACT_BIN` to the absolute path of a trusted compiler at [the same revision](../upstream/versions.env) to reuse it for hostless checks. Otherwise the first check builds the CLI locally. A native build also needs the matching SDK.
+
+When editing [the Contract app](../desktop/app.contract), keep control IDs stable and add a case to [app.test.contract](../desktop/app.test.contract). Use `emit` for workspace events and `answer call` for the native command boundary. Run `pnpm exact fmt --canonical` on the app, then `pnpm check:exact`. See [Exact's testing guide](https://exact.expo.dev/docs/learn/testing) for test steps. `exact verify` explores the app without a device. Its `native-calls` and `protocol-coverage` results leave the local module unproven. Exercise GTK or AppKit and WebKit with `pnpm test:native` for changes across that boundary.
+
+## Full desktop trial
+
 Start with the [source build](../README.md#build-from-source). Linux desktop tests also require Xvfb, xauth, xdotool, xclip, D-Bus and a monospace font. The Ubuntu packages are `xvfb xauth xdotool xclip dbus-x11 fonts-dejavu-core`.
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-pnpm run typecheck
-pnpm test
+pnpm check
+pnpm check:exact
 export T3REX_CLI="$(scripts/test-server.sh)"
 pnpm run test:integration
 pnpm run test:service
@@ -30,7 +44,7 @@ The server script downloads and checks a pinned upstream release in `.research`.
 - The trial increases, decreases and resets text size. It checks the visible terminal row count and the composer font without replacing the draft. It types through GTK's Unicode and dead-key input methods. Return must commit the character without submitting the draft or executing a shell command. Paste, undo and redo must stay in the focused editor, including after switching tabs.
 - The Linux trial kills the test window's WebKit renderer and checks for the saved draft, previous reply, scrollback and a live shell variable after the page reloads.
 - After that recovery an agent shares the window. It reads the shell, suggests a command that a real Return runs, points at the output and gets its answer by keyboard. The question must sit beside its text and leave the keyboard alone.
-- For an isolated Linux host check, run `test/host/linux.sh dist/T3RexExperimental`. This starts Xvfb and replaces the page and helper in a temporary copy to test the native toolbar, focus, input, resize and pipe independently.
+- The Linux desktop suite first runs `test/host/linux.sh dist/T3RexExperimental`. This starts Xvfb and replaces the page and helper in a temporary copy. The observer checks which commands the Sessions, Shell and Agent buttons send, plus focus, input, resize and the pipe. Run it separately after changing the toolbar.
 
 A passing fixture does not establish account-specific provider behavior. See [recorded runs](Progress.md).
 
